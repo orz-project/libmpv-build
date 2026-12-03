@@ -34,11 +34,6 @@ def _build_parser() -> argparse.ArgumentParser:
     build_p.add_argument("--ndk", help="Android NDK directory (API 28+)")
     build_p.add_argument("--toolchain", help="llvm-mingw UCRT directory")
     build_p.add_argument(
-        "--reuse-container-image",
-        action="store_true",
-        help="Use an already prepared image that matches the current Dockerfile",
-    )
-    build_p.add_argument(
         "--verify-cache",
         action="store_true",
         help="Perform strict byte-for-byte cache verification against archives",
@@ -52,7 +47,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     subparsers.add_parser(
-        "container-image", help="Build the local Ubuntu 26.04 container image"
+        "container-image", help="Reuse or build the local Ubuntu 26.04 container image"
     )
 
     pkg_p = subparsers.add_parser(
@@ -123,7 +118,6 @@ def main(argv: list[str] | None = None) -> int:
             targets,
             ndk=args.ndk,
             toolchain=args.toolchain,
-            reuse_container_image=args.reuse_container_image,
             verify_cache=args.verify_cache,
             clean_dist_flag=not args.no_clean_dist,
             mpv_commit=args.mpv_commit,

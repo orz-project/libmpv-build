@@ -444,8 +444,9 @@ class FsAndCacheTests(unittest.TestCase):
         rev = "30.0.16248370"
         with tempfile.TemporaryDirectory() as td:
             tdp = Path(td)
-            env_ndk = tdp / "env-ndk"
-            env_ndk.mkdir()
+            sdk = tdp / "sdk"
+            env_ndk = sdk / "ndk" / rev
+            env_ndk.mkdir(parents=True)
             (env_ndk / "source.properties").write_text(
                 f"Pkg.Revision = {rev}\n", encoding="utf-8"
             )
@@ -457,7 +458,7 @@ class FsAndCacheTests(unittest.TestCase):
             )
 
             with mock.patch.dict(
-                os.environ, {"ANDROID_NDK_ROOT": str(env_ndk)}, clear=True
+                os.environ, {"ANDROID_HOME": str(sdk)}, clear=True
             ):
                 self.assertEqual(
                     resolve_android_ndk(lock, None, tdp / "cache"), env_ndk.resolve()

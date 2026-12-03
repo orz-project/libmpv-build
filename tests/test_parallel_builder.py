@@ -76,7 +76,6 @@ class ParallelBuilderTests(unittest.TestCase):
                             targets,
                             ndk="/sdk/ndk",
                             toolchain="/sdk/mingw",
-                            reuse_container_image=True,
                             verify_cache=True,
                             clean_dist_flag=False,
                             mpv_commit="c" * 40,
@@ -92,7 +91,6 @@ class ParallelBuilderTests(unittest.TestCase):
                     toolchain="/sdk/mingw",
                     verify_cache=True,
                     no_clean_dist=True,
-                    reuse_image=True,
                     mpv_commit="c" * 40,
                     root=root,
                 )

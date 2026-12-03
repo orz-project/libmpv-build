@@ -19,6 +19,7 @@ from libmpv_build.builder import (
     TargetBuilder,
     _stage_is_valid,
     assemble_prefix,
+    build_container_image,
     build_targets,
     container_image_identity,
     resolve_upstream_sources,
@@ -59,6 +60,7 @@ class BuilderTests(unittest.TestCase):
             (root / "Dockerfile").write_text("FROM ubuntu:26.04\nRUN echo changed\n")
             with (
                 mock.patch("libmpv_build.builder.require_executable"),
+                mock.patch("libmpv_build.builder.capture_cmd", return_value=""),
                 mock.patch("libmpv_build.builder.run_cmd") as run,
             ):
                 run_in_container(
@@ -77,20 +79,77 @@ class BuilderTests(unittest.TestCase):
             self.assertNotEqual(container_image_identity(load_lock(path), root)[0], base_identity)
             self.assertIn(new_image, run.call_args_list[1].args[0])
 
-    def test_container_build_reuses_only_the_matching_prepared_image(self) -> None:
+    def test_container_image_is_created_only_when_no_matching_inputs_exist(self) -> None:
+        lock = load_lock()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            dockerfile = root / "Dockerfile"
+            original = "FROM ubuntu:26.04\n"
+            dockerfile.write_text(original)
+            images: dict[str, str] = {}
+
+            def query(command, **kwargs):
+                self.assertEqual(command[:2], ["docker", "images"])
+                label = command[command.index("--filter") + 1]
+                identity = label.removeprefix("label=org.libmpv-build.identity=")
+                return "\n".join(
+                    image for image, value in images.items() if value == identity
+                )
+
+            def build(command, **kwargs):
+                self.assertEqual(command[:2], ["docker", "build"])
+                image = command[command.index("-t") + 1]
+                label = command[command.index("--label") + 1]
+                images[image] = label.removeprefix("org.libmpv-build.identity=")
+
+            updated = json.loads(json.dumps(lock.raw))
+            updated["commit"] = "a" * 40
+            path = root / "dependencies.json"
+            path.write_text(json.dumps(updated))
+            source_changed = load_lock(path)
+            updated["toolchains"]["linux"]["image"] = "ubuntu:26.04@sha256:" + "a" * 64
+            path.write_text(json.dumps(updated))
+            base_changed = load_lock(path)
+
+            with (
+                mock.patch("libmpv_build.builder.require_executable"),
+                mock.patch("libmpv_build.builder.datetime") as clock,
+                mock.patch("libmpv_build.builder.capture_cmd", side_effect=query),
+                mock.patch("libmpv_build.builder.run_cmd", side_effect=build) as run,
+            ):
+                for minute, candidate, contents, expected_minute, builds in (
+                    (19, lock, original, 19, 1),
+                    (21, lock, original, 19, 1),
+                    (22, source_changed, original, 19, 1),
+                    (23, lock, original + "RUN echo changed\n", 23, 2),
+                    (28, base_changed, original, 28, 3),
+                    (30, lock, original, 19, 3),
+                ):
+                    with self.subTest(minute=minute):
+                        clock.now.return_value.astimezone.return_value = datetime(
+                            2026, 12, 3, 17, minute
+                        )
+                        dockerfile.write_text(contents)
+                        self.assertEqual(
+                            build_container_image(candidate, root=root),
+                            f"libmpv-build:local-2026120317{expected_minute:02d}",
+                        )
+                        self.assertEqual(run.call_count, builds)
+                self.assertEqual(len(images), 3)
+
+    def test_container_build_reuses_the_latest_matching_image(self) -> None:
         lock = load_lock()
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             (root / "Dockerfile").write_text("FROM ubuntu:26.04\n")
             (root / "dependencies.json").write_text(json.dumps(lock.raw))
-            identity, _ = container_image_identity(lock, root)
             prepared = "libmpv-build:local-202612030551"
             with (
                 mock.patch("libmpv_build.builder.require_executable"),
                 mock.patch(
                     "libmpv_build.builder.capture_cmd",
-                    side_effect=[f"libmpv-build:local-202612020100\n{prepared}\n", identity],
-                ) as inspect,
+                    return_value=f"libmpv-build:local-202612020100\n{prepared}\n",
+                ),
                 mock.patch("libmpv_build.builder.run_cmd") as run,
             ):
                 run_in_container(
@@ -101,68 +160,27 @@ class BuilderTests(unittest.TestCase):
                     toolchain=None,
                     verify_cache=False,
                     no_clean_dist=False,
-                    reuse_image=True,
                     root=root,
                 )
-            self.assertEqual(inspect.call_count, 2)
-            self.assertEqual(run.call_count, 1)
+            run.assert_called_once()
             self.assertEqual(run.call_args.args[0][0:3], ["docker", "run", "--rm"])
             self.assertIn(prepared, run.call_args.args[0])
 
-    def test_container_build_requires_matching_image_when_reuse_is_requested(self) -> None:
+    def test_container_image_query_failures_do_not_trigger_builds(self) -> None:
         lock = load_lock()
+        failure = subprocess.CalledProcessError(1, ["docker"])
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             (root / "Dockerfile").write_text("FROM ubuntu:26.04\n")
-            (root / "dependencies.json").write_text(json.dumps(lock.raw))
             with (
                 mock.patch("libmpv_build.builder.require_executable"),
                 mock.patch(
-                    "libmpv_build.builder.capture_cmd",
-                    side_effect=subprocess.CalledProcessError(1, ["docker"]),
+                    "libmpv_build.builder.capture_cmd", side_effect=failure
                 ),
                 mock.patch("libmpv_build.builder.run_cmd") as run,
-                self.assertRaisesRegex(RuntimeError, "container-image"),
+                self.assertRaisesRegex(RuntimeError, "Could not query local container images"),
             ):
-                run_in_container(
-                    lock,
-                    ["linux-x64"],
-                    build_all=False,
-                    ndk=None,
-                    toolchain=None,
-                    verify_cache=False,
-                    no_clean_dist=False,
-                    reuse_image=True,
-                    root=root,
-                )
-            run.assert_not_called()
-
-    def test_container_build_rejects_image_with_a_stale_identity_label(self) -> None:
-        lock = load_lock()
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            (root / "Dockerfile").write_text("FROM ubuntu:26.04\n")
-            (root / "dependencies.json").write_text(json.dumps(lock.raw))
-            with (
-                mock.patch("libmpv_build.builder.require_executable"),
-                mock.patch(
-                    "libmpv_build.builder.capture_cmd",
-                    side_effect=["libmpv-build:local-202612030551\n", "stale"],
-                ),
-                mock.patch("libmpv_build.builder.run_cmd") as run,
-                self.assertRaisesRegex(RuntimeError, "does not match the current Dockerfile"),
-            ):
-                run_in_container(
-                    lock,
-                    ["linux-x64"],
-                    build_all=False,
-                    ndk=None,
-                    toolchain=None,
-                    verify_cache=False,
-                    no_clean_dist=False,
-                    reuse_image=True,
-                    root=root,
-                )
+                build_container_image(lock, root=root)
             run.assert_not_called()
 
     def test_source_date_epoch_compares_instants_across_timezones(self) -> None:
@@ -563,7 +581,7 @@ class BuilderTests(unittest.TestCase):
                 )
             download.assert_called_once_with(record["url"], timeout=120)
 
-    def test_ndk_checks_both_sdk_roots(self) -> None:
+    def test_ndk_uses_android_home_sdk_root(self) -> None:
         lock = load_lock()
         revision = "30.0.16248370"
         with tempfile.TemporaryDirectory() as td:
@@ -575,10 +593,7 @@ class BuilderTests(unittest.TestCase):
             )
             with mock.patch.dict(
                 os.environ,
-                {
-                    "ANDROID_HOME": str(root / "empty"),
-                    "ANDROID_SDK_ROOT": str(root / "sdk"),
-                },
+                {"ANDROID_HOME": str(root / "sdk")},
                 clear=True,
             ):
                 self.assertEqual(
@@ -627,12 +642,11 @@ class BuilderTests(unittest.TestCase):
             root = Path(td)
             (root / "Dockerfile").write_text("FROM ubuntu:26.04\n")
             (root / "dependencies.json").write_text(json.dumps(lock.raw))
-            identity, _ = container_image_identity(lock, root)
             with (
                 mock.patch("libmpv_build.builder.require_executable"),
                 mock.patch(
                     "libmpv_build.builder.capture_cmd",
-                    side_effect=["libmpv-build:local-202612030551\n", identity],
+                    return_value="libmpv-build:local-202612030551\n",
                 ),
                 mock.patch("libmpv_build.builder.run_cmd") as run,
             ):
@@ -644,7 +658,6 @@ class BuilderTests(unittest.TestCase):
                     toolchain=None,
                     verify_cache=False,
                     no_clean_dist=False,
-                    reuse_image=True,
                     mpv_commit=pinned,
                     root=root,
                 )

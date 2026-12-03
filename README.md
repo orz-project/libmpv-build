@@ -61,14 +61,16 @@ python3 -m libmpv_build build --target windows-x64
 python3 -m libmpv_build build --target android-x86_64
 ```
 
-本地可以预先封装一次与当前 `Dockerfile` 和 `ubuntu:26.04` 匹配的镜像，后续构建直接复用：
+宿主上的 `build` 默认查找并复用与当前 `Dockerfile` 内容和 Linux 基础镜像标识匹配的本地镜像；没有匹配镜像时才构建。新镜像仍按分钟命名为 `libmpv-build:local-YYYYMMDDHHMM`，复用时保留原标签，不创建新标签。修改 mpv 或其他源码依赖的提交、编译参数不会触发镜像重建。
+
+也可以提前准备镜像；`container-image` 同样优先复用匹配镜像：
 
 ```sh
 python3 -m libmpv_build container-image
-python3 -m libmpv_build build --target linux-x64 --reuse-container-image
+python3 -m libmpv_build build --target linux-x64
 ```
 
-`--reuse-container-image` 只接受与当前 `Dockerfile` 及镜像标识匹配的本地镜像；镜像不存在或 `Dockerfile` 发生变化时会立即失败，并提示重新执行 `container-image`。
+Docker 查询失败会直接报错，不会自动触发镜像构建。
 
 ### `build` 参数
 
@@ -77,7 +79,6 @@ python3 -m libmpv_build build --target linux-x64 --reuse-container-image
 | `--target <t>` / `--all` | 二选一：单个目标或全部目标 |
 | `--ndk DIR` | 使用本机 NDK（须支持 API 28+）；容器内以只读方式挂载 |
 | `--toolchain DIR` | 使用本机 llvm-mingw UCRT 工具链 |
-| `--reuse-container-image` | 使用已准备且与当前 `Dockerfile` 匹配的本地容器镜像 |
 | `--verify-cache` | 对源码/工具链缓存执行全量树校验 |
 | `--no-clean-dist` | 跳过构建前的 `dist` 清理 |
 | `--mpv-commit REF` | 指定 `mpv` 提交 SHA 或引用构建，不指定时默认拉取上游 `refs/heads/master` 最新提交 |
@@ -86,7 +87,7 @@ python3 -m libmpv_build build --target linux-x64 --reuse-container-image
 
 该并行度统一用于所有依赖的 Meson/Ninja、CMake、Make 编译与安装（含 FFmpeg 和本机构建工具），并用于 Android NDK、Linux Clang、Windows llvm-mingw 的 LLD 线程数及 Full LTO 代码生成分区数。保留 Full LTO；其整体优化仍有串行阶段，因此不会始终占满全部核心。并行度会记录在构建元数据和缓存标识中，可用 CPU 数变化后重新构建。
 
-未指定 `--ndk` 时依次尝试 `ANDROID_NDK_ROOT`、`ANDROID_NDK_HOME`、`$ANDROID_HOME/ndk/*`、`$ANDROID_SDK_ROOT/ndk/*` 中最高版本且支持 API 28+ 的本地 NDK，并自动只读挂载到构建容器。本地没有合适 NDK 时，在容器内自动下载配置的工具链压缩包。
+未指定 `--ndk` 时，仅扫描 `$ANDROID_HOME/ndk/*` 的文件夹，将文件夹名按 `.` 拆分为数字版本排序，选择支持 API 28+ 的最高版本，并自动只读挂载到构建容器。本地没有合适 NDK 时，在容器内自动下载配置的工具链压缩包。
 
 ### 增量缓存
 

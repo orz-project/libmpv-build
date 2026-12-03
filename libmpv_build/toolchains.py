@@ -221,7 +221,7 @@ def _android_ndk_revision_tuple(revision: str | None) -> tuple[int, ...] | None:
 
 
 def find_local_android_ndk(ndk_arg: str | None = None) -> Path | None:
-    """Find an API-28-capable Android NDK from an explicit path or SDK environment."""
+    """Use an explicit NDK or select the highest numeric directory under ANDROID_HOME."""
     if ndk_arg:
         explicit = Path(ndk_arg).expanduser()
         if not (explicit / "source.properties").is_file() or (
@@ -232,28 +232,22 @@ def find_local_android_ndk(ndk_arg: str | None = None) -> Path | None:
             )
         return explicit.resolve()
 
-    candidates: list[str] = []
-    for var in ("ANDROID_NDK_ROOT", "ANDROID_NDK_HOME"):
-        val = os.environ.get(var)
-        if val:
-            candidates.append(val)
-    for variable in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
-        sdk = os.environ.get(variable)
-        if not sdk:
+    sdk = os.environ.get("ANDROID_HOME")
+    if not sdk:
+        return None
+    ndk_parent = Path(sdk).expanduser() / "ndk"
+    if not ndk_parent.is_dir():
+        return None
+    latest: Path | None = None
+    latest_revision: tuple[int, ...] = ()
+    for candidate in ndk_parent.iterdir():
+        if not candidate.is_dir():
             continue
-        ndk_parent = Path(sdk).expanduser() / "ndk"
-        if ndk_parent.is_dir():
-            installed = sorted(
-                (p for p in ndk_parent.iterdir() if p.is_dir()),
-                key=lambda p: _android_ndk_revision_tuple(_android_ndk_revision(p)) or (0,),
-                reverse=True,
-            )
-            candidates.extend(str(p) for p in installed)
-    for value in candidates:
-        root = Path(value).expanduser()
-        if _android_ndk_revision_tuple(_android_ndk_revision(root)) is not None:
-            return root.resolve()
-    return None
+        revision = _android_ndk_revision_tuple(candidate.name)
+        if revision is not None and revision > latest_revision:
+            latest = candidate
+            latest_revision = revision
+    return latest.resolve() if latest is not None else None
 
 
 def resolve_android_ndk(
@@ -263,7 +257,7 @@ def resolve_android_ndk(
     *,
     verify_cache: bool = False,
 ) -> Path:
-    """Resolve Android NDK via explicit flag, standard SDK env vars, or archive download."""
+    """Resolve Android NDK via explicit flag, ANDROID_HOME, or archive download."""
     root = find_local_android_ndk(ndk_arg)
     if root is not None:
         return root

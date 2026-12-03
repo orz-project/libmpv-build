@@ -429,8 +429,11 @@ def container_image_identity(
 
 
 def build_container_image(lock: LockFile, *, root: Path = ROOT) -> str:
-    """Build and tag the container matching the current Dockerfile."""
+    """Reuse a matching local image or build one with a minute-based tag."""
     require_executable("docker")
+    existing = _find_matching_container_image(lock, root=root)
+    if existing is not None:
+        return existing
     identity, image = container_image_identity(lock, root)
     linux = lock.toolchains["linux"].raw
     run_cmd(
@@ -450,9 +453,9 @@ def build_container_image(lock: LockFile, *, root: Path = ROOT) -> str:
     return image
 
 
-def _require_matching_container_image(
+def _find_matching_container_image(
     lock: LockFile, *, root: Path = ROOT
-) -> str:
+) -> str | None:
     identity, _ = container_image_identity(lock, root)
     try:
         listed = capture_cmd(
@@ -467,10 +470,7 @@ def _require_matching_container_image(
             cwd=root,
         )
     except subprocess.CalledProcessError as error:
-        raise RuntimeError(
-            f"Matching container image ({identity[:12]}) is not available; create it with "
-            "`python3 -m libmpv_build container-image` first"
-        ) from error
+        raise RuntimeError("Could not query local container images") from error
     candidates = sorted(
         (
             line.strip()
@@ -479,34 +479,7 @@ def _require_matching_container_image(
         ),
         reverse=True,
     )
-    if not candidates:
-        raise RuntimeError(
-            f"Matching container image ({identity[:12]}) is not available; create it with "
-            "`python3 -m libmpv_build container-image` first"
-        )
-    image = candidates[0]
-    try:
-        actual = capture_cmd(
-            [
-                "docker",
-                "image",
-                "inspect",
-                "--format={{ index .Config.Labels \"org.libmpv-build.identity\" }}",
-                image,
-            ],
-            cwd=root,
-        )
-    except subprocess.CalledProcessError as error:
-        raise RuntimeError(
-            f"Matching container image {image} is not available; create it with "
-            "`python3 -m libmpv_build container-image` first"
-        ) from error
-    if actual != identity:
-        raise RuntimeError(
-            f"Container image {image} does not match the current Dockerfile; recreate it with "
-            "`python3 -m libmpv_build container-image`"
-        )
-    return image
+    return candidates[0] if candidates else None
 
 
 def run_in_container(
@@ -518,7 +491,6 @@ def run_in_container(
     toolchain: str | None,
     verify_cache: bool,
     no_clean_dist: bool,
-    reuse_image: bool = False,
     mpv_commit: str | None = None,
     root: Path = ROOT,
 ) -> None:
@@ -526,12 +498,7 @@ def run_in_container(
         local_ndk = find_local_android_ndk()
         if local_ndk is not None:
             ndk = str(local_ndk)
-    require_executable("docker")
-    image = (
-        _require_matching_container_image(lock, root=root)
-        if reuse_image
-        else build_container_image(lock, root=root)
-    )
+    image = build_container_image(lock, root=root)
 
     selection = ["--all"] if build_all else ["--target", targets[0]]
     command: list[str] = [
@@ -565,7 +532,6 @@ def build_targets(
     *,
     ndk: str | None = None,
     toolchain: str | None = None,
-    reuse_container_image: bool = False,
     verify_cache: bool = False,
     clean_dist_flag: bool = True,
     mpv_commit: str | None = None,
@@ -580,7 +546,6 @@ def build_targets(
             toolchain=toolchain,
             verify_cache=verify_cache,
             no_clean_dist=(not clean_dist_flag),
-            reuse_image=reuse_container_image,
             mpv_commit=mpv_commit,
             root=root,
         )

@@ -39,22 +39,6 @@ class CliPackageTests(unittest.TestCase):
         load_lock.assert_called_once()
         self.assertIn("libmpv-build:test", output.getvalue())
 
-    def test_build_forwards_image_reuse_option(self) -> None:
-        with (
-            mock.patch("libmpv_build.cli.platform.system", return_value="Linux"),
-            mock.patch("libmpv_build.cli.load_lock"),
-            mock.patch("libmpv_build.cli.build_targets", return_value=[]) as build,
-        ):
-            main(
-                [
-                    "build",
-                    "--target",
-                    "linux-x64",
-                    "--reuse-container-image",
-                ]
-            )
-        self.assertTrue(build.call_args.kwargs["reuse_container_image"])
-
     def test_build_defaults_to_latest_master_and_forwards_mpv_commit(self) -> None:
         with (
             contextlib.redirect_stdout(io.StringIO()),

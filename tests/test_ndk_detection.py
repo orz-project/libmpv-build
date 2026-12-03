@@ -52,74 +52,24 @@ class NdkDetectionTests(unittest.TestCase):
         run.assert_called_once()
         return run.call_args.args[0]
 
-    def test_local_candidates_follow_environment_priority(self) -> None:
-        ndk_root = self.make_ndk(self.root / "ndk-root")
-        ndk_home = self.make_ndk(self.root / "ndk-home")
-        android_home = self.root / "android-home"
-        sdk_root = self.root / "sdk-root"
-        home_ndk = self.make_ndk(android_home / "ndk" / self.revision)
-        sdk_ndk = self.make_ndk(sdk_root / "ndk" / self.revision)
-        candidates = [
-            ("ANDROID_NDK_ROOT", str(ndk_root), ndk_root),
-            ("ANDROID_NDK_HOME", str(ndk_home), ndk_home),
-            ("ANDROID_HOME", str(android_home), home_ndk),
-            ("ANDROID_SDK_ROOT", str(sdk_root), sdk_ndk),
-        ]
-        for index, (variable, _, expected) in enumerate(candidates):
-            with self.subTest(variable=variable):
-                environment = {name: value for name, value, _ in candidates[index:]}
-                with mock.patch.dict(os.environ, environment, clear=True):
-                    self.assertEqual(
-                        toolchains.find_local_android_ndk(), expected
-                    )
-
-    def test_missing_or_incompatible_candidates_do_not_hide_sdk_ndk(self) -> None:
+    def test_sdk_selects_numeric_version_directory(self) -> None:
         sdk = self.root / "sdk"
-        expected = self.make_ndk(sdk / "ndk" / self.revision)
-        too_old = self.make_ndk(self.root / "too-old", revision="20.0.0")
-        malformed = self.root / "malformed"
-        malformed.mkdir()
-        (malformed / "source.properties").write_text("Pkg.Desc = Android NDK\n")
-        for candidate in (self.root / "missing", too_old, malformed):
-            with (
-                self.subTest(candidate=candidate.name),
-                mock.patch.dict(
-                    os.environ,
-                    {"ANDROID_NDK_ROOT": str(candidate), "ANDROID_HOME": str(sdk)},
-                    clear=True,
-                ),
-            ):
-                self.assertEqual(toolchains.find_local_android_ndk(), expected)
-
-    def test_sdk_picks_highest_api28_capable_ndk_revision(self) -> None:
-        sdk = self.root / "sdk"
-        self.make_ndk(sdk / "ndk/27.2.12479018", revision="27.2.12479018")
-        highest = self.make_ndk(sdk / "ndk/29.0.14206865", revision="29.0.14206865")
+        expected = sdk / "ndk" / self.revision
+        expected.mkdir(parents=True)
+        (sdk / "ndk/20.0.0").mkdir()
+        (sdk / "ndk/invalid-version").mkdir()
+        (sdk / "ndk/31.0.0").write_text("not a directory\n")
         with mock.patch.dict(os.environ, {"ANDROID_HOME": str(sdk)}, clear=True):
-            self.assertEqual(toolchains.find_local_android_ndk(), highest)
-
-    def test_unreadable_metadata_does_not_hide_sdk_ndk(self) -> None:
-        unreadable = self.make_ndk(self.root / "unreadable")
-        sdk = self.root / "sdk"
-        expected = self.make_ndk(sdk / "ndk" / self.revision)
-        read_text = Path.read_text
-
-        def read_properties(path: Path, *args, **kwargs) -> str:
-            if path == unreadable / "source.properties":
-                raise PermissionError("unreadable NDK metadata")
-            return read_text(path, *args, **kwargs)
-
-        with (
-            mock.patch.dict(
-                os.environ,
-                {"ANDROID_NDK_ROOT": str(unreadable), "ANDROID_HOME": str(sdk)},
-                clear=True,
-            ),
-            mock.patch.object(
-                Path, "read_text", autospec=True, side_effect=read_properties
-            ),
-        ):
             self.assertEqual(toolchains.find_local_android_ndk(), expected)
+
+    def test_sdk_sorts_directory_versions_numerically(self) -> None:
+        sdk = self.root / "sdk"
+        for revision in ("29.9.99999999", "30.9.99999999", "30.10.9", "30.10.10"):
+            (sdk / "ndk" / revision).mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"ANDROID_HOME": str(sdk)}, clear=True):
+            self.assertEqual(
+                toolchains.find_local_android_ndk(), sdk / "ndk/30.10.10"
+            )
 
     def test_sdk_environment_expands_home_directory(self) -> None:
         expected = self.make_ndk(self.root / "sdk home/ndk" / self.revision)
@@ -130,16 +80,18 @@ class NdkDetectionTests(unittest.TestCase):
 
     def test_explicit_ndk_takes_priority_over_environment(self) -> None:
         explicit = self.make_ndk(self.root / "explicit")
-        environment = self.make_ndk(self.root / "environment")
-        with mock.patch.dict(os.environ, {"ANDROID_NDK_ROOT": str(environment)}):
+        sdk = self.root / "sdk"
+        self.make_ndk(sdk / "ndk" / self.revision)
+        with mock.patch.dict(os.environ, {"ANDROID_HOME": str(sdk)}):
             self.assertEqual(
                 toolchains.find_local_android_ndk(str(explicit)), explicit
             )
 
     def test_invalid_explicit_ndk_fails_instead_of_using_environment(self) -> None:
-        environment = self.make_ndk(self.root / "environment")
+        sdk = self.root / "sdk"
+        self.make_ndk(sdk / "ndk" / self.revision)
         too_old = self.make_ndk(self.root / "too-old", revision="20.0.0")
-        with mock.patch.dict(os.environ, {"ANDROID_NDK_ROOT": str(environment)}):
+        with mock.patch.dict(os.environ, {"ANDROID_HOME": str(sdk)}):
             for candidate in (self.root / "missing", too_old):
                 with (
                     self.subTest(candidate=candidate.name),
@@ -156,7 +108,7 @@ class NdkDetectionTests(unittest.TestCase):
         sdk = self.root / "sdk"
         expected = self.make_ndk(sdk / "ndk" / self.revision)
         with (
-            mock.patch.dict(os.environ, {"ANDROID_SDK_ROOT": str(sdk)}),
+            mock.patch.dict(os.environ, {"ANDROID_HOME": str(sdk)}),
             mock.patch("libmpv_build.toolchains.restore_toolchain_archive") as restore,
         ):
             self.assertEqual(
@@ -188,16 +140,19 @@ class NdkDetectionTests(unittest.TestCase):
     ) -> None:
         sdk = self.root / "Android SDK"
         expected = self.make_ndk(sdk / "ndk" / self.revision)
-        for variable in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
-            with self.subTest(variable=variable):
-                with mock.patch.dict(os.environ, {variable: str(sdk)}, clear=True):
-                    command = self.run_container(["android-arm64-v8a"])
-                self.assertIn(f"{expected}:{expected}:ro", command)
-                self.assertEqual(command[command.index("--ndk") + 1], str(expected))
+        with mock.patch.dict(
+            os.environ,
+            {"ANDROID_HOME": str(sdk)},
+            clear=True,
+        ):
+            command = self.run_container(["android-arm64-v8a"])
+        self.assertIn(f"{expected}:{expected}:ro", command)
+        self.assertEqual(command[command.index("--ndk") + 1], str(expected))
 
     def test_all_targets_container_mounts_auto_detected_ndk(self) -> None:
-        expected = self.make_ndk(self.root / "ndk")
-        with mock.patch.dict(os.environ, {"ANDROID_NDK_ROOT": str(expected)}):
+        sdk = self.root / "sdk"
+        expected = self.make_ndk(sdk / "ndk" / self.revision)
+        with mock.patch.dict(os.environ, {"ANDROID_HOME": str(sdk)}):
             command = self.run_container(
                 ["android-arm64-v8a", "android-x86_64", "windows-x64", "linux-x64"],
                 build_all=True,
