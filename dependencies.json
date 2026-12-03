@@ -1,5 +1,5 @@
 {
-    "commit": "6a981983120a7008d206bfd754837749ab8ea128",
+    "commit": "97f1d50712d2f1256a6a99a5031a91ba9804e65b",
     "toolchains": {
         "android": {
             "version": "r30",
@@ -38,9 +38,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-c1c97ff05ac1",
-            "commit": "c1c97ff05ac146735f830b2d40d43fa003cc3bd7",
-            "date": "2026-12-03T13:15:09+01:00"
+            "version": "git-38b9354076e9",
+            "commit": "38b9354076e9a1e3a8277a0a79ca5fac5f059b36",
+            "date": "2026-12-03T16:15:36+01:00"
         },
         "freetype": {
             "repository": "https://gitlab.freedesktop.org/freetype/freetype.git",
@@ -218,9 +218,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-979c397ce79b",
-            "commit": "979c397ce79b02448f1b6976cf981f6e70fa96d0",
-            "date": "2026-12-03T06:59:18Z"
+            "version": "git-0c92fd587b15",
+            "commit": "0c92fd587b1530f8c476ed58e307f06585819176",
+            "date": "2026-12-03T15:27:54Z"
         },
         "mpv": {
             "repository": "https://github.com/mpv-player/mpv.git",
@@ -231,9 +231,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-6a981983120a",
-            "commit": "6a981983120a7008d206bfd754837749ab8ea128",
-            "date": "2026-11-29T12:58:54+01:00"
+            "version": "git-97f1d50712d2",
+            "commit": "97f1d50712d2f1256a6a99a5031a91ba9804e65b",
+            "date": "2026-12-03T15:59:11+01:00"
         },
         "shaderc": {
             "repository": "https://github.com/google/shaderc.git",
