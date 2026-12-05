@@ -46,7 +46,6 @@ class NdkDetectionTests(unittest.TestCase):
                 ndk=ndk,
                 toolchain=None,
                 verify_cache=False,
-                no_clean_dist=False,
                 root=self.root,
             )
         run.assert_called_once()
@@ -146,8 +145,8 @@ class NdkDetectionTests(unittest.TestCase):
             clear=True,
         ):
             command = self.run_container(["android-arm64-v8a"])
-        self.assertIn(f"{expected}:{expected}:ro", command)
-        self.assertEqual(command[command.index("--ndk") + 1], str(expected))
+        self.assertIn(f"{expected}:/workspace/{expected.relative_to(self.root)}:ro", command)
+        self.assertEqual(command[command.index("--ndk") + 1], f"/workspace/{expected.relative_to(self.root)}")
 
     def test_all_targets_container_mounts_auto_detected_ndk(self) -> None:
         sdk = self.root / "sdk"
@@ -158,8 +157,8 @@ class NdkDetectionTests(unittest.TestCase):
                 build_all=True,
             )
         self.assertIn("--all", command)
-        self.assertIn(f"{expected}:{expected}:ro", command)
-        self.assertEqual(command[command.index("--ndk") + 1], str(expected))
+        self.assertIn(f"{expected}:/workspace/{expected.relative_to(self.root)}:ro", command)
+        self.assertEqual(command[command.index("--ndk") + 1], f"/workspace/{expected.relative_to(self.root)}")
 
     def test_non_android_container_does_not_probe_local_ndk(self) -> None:
         for target in ("linux-x64", "windows-x64"):
@@ -174,6 +173,13 @@ class NdkDetectionTests(unittest.TestCase):
         with mock.patch("libmpv_build.builder.find_local_android_ndk") as find:
             command = self.run_container(["android-x86_64"], ndk=str(expected))
         find.assert_not_called()
+        self.assertIn(f"{expected}:/workspace/{expected.relative_to(self.root)}:ro", command)
+        self.assertEqual(command[command.index("--ndk") + 1], f"/workspace/{expected.relative_to(self.root)}")
+
+    def test_external_container_ndk_keeps_its_absolute_path(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            expected = self.make_ndk(Path(td) / "external ndk")
+            command = self.run_container(["android-x86_64"], ndk=str(expected))
         self.assertIn(f"{expected}:{expected}:ro", command)
         self.assertEqual(command[command.index("--ndk") + 1], str(expected))
 

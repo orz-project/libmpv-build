@@ -6,12 +6,10 @@ import contextlib
 import hashlib
 import json
 import os
-import re
 import shutil
 import subprocess
 import tempfile
 from dataclasses import replace
-from datetime import datetime
 from pathlib import Path
 
 from . import ROOT
@@ -82,12 +80,15 @@ def resolve_upstream_sources(
             strip_prefix=record.get("stripPrefix"),
         ) if existing is None or existing.raw != record else existing
     mpv_sha = resolved_raw["commit"]
+    effective_revision = 1 if mpv_sha != lock.commit else lock.revision
+    resolved_raw["revision"] = effective_revision
     short_hash = short_commit_hash(
         "mpv", resolved_raw["dependencies"]["mpv"], cache_root, mpv_sha
     )
     return replace(
         lock,
         commit=mpv_sha,
+        revision=effective_revision,
         short_commit=short_hash,
         dependencies=resolved_deps,
         raw=resolved_raw,
@@ -385,6 +386,7 @@ class TargetBuilder:
             opt_tiers.setdefault(level, []).append(dep_name)
         metadata = {
             "commit": self.lock.commit,
+            "revision": self.lock.revision,
             "shortCommit": self.lock.artifact_id,
             "target": self.profile.name,
             "identity": dep_ids["mpv"],
@@ -418,23 +420,36 @@ class TargetBuilder:
 
 
 def container_image_identity(
-    lock: LockFile, root: Path = ROOT, *, now: datetime | None = None
+    lock: LockFile, root: Path = ROOT
 ) -> tuple[str, str]:
     linux = lock.toolchains["linux"].raw
     identity = hashlib.sha256(
         (root / "Dockerfile").read_bytes() + linux["image"].encode("utf-8")
     ).hexdigest()
-    tag = f"local-{(now or datetime.now().astimezone()).strftime('%Y%m%d%H%M')}"
-    return identity, f"libmpv-build:{tag}"
+    return identity, f"libmpv-build:local-{identity[:12]}"
 
 
 def build_container_image(lock: LockFile, *, root: Path = ROOT) -> str:
-    """Reuse a matching local image or build one with a minute-based tag."""
+    """Reuse or build the local image identified by its Docker inputs."""
     require_executable("docker")
-    existing = _find_matching_container_image(lock, root=root)
-    if existing is not None:
-        return existing
-    identity, image = container_image_identity(lock, root)
+    _, image = container_image_identity(lock, root)
+    try:
+        listed = capture_cmd(
+            [
+                "docker",
+                "image",
+                "ls",
+                "--filter",
+                f"reference={image}",
+                "--format",
+                "{{.Repository}}:{{.Tag}}",
+            ],
+            cwd=root,
+        )
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError("Could not query local container images") from error
+    if image in listed.splitlines():
+        return image
     linux = lock.toolchains["linux"].raw
     run_cmd(
         [
@@ -442,8 +457,6 @@ def build_container_image(lock: LockFile, *, root: Path = ROOT) -> str:
             "build",
             "--build-arg",
             f"UBUNTU_IMAGE={linux['image']}",
-            "--label",
-            f"org.libmpv-build.identity={identity}",
             "-t",
             image,
             ".",
@@ -453,33 +466,43 @@ def build_container_image(lock: LockFile, *, root: Path = ROOT) -> str:
     return image
 
 
-def _find_matching_container_image(
-    lock: LockFile, *, root: Path = ROOT
-) -> str | None:
-    identity, _ = container_image_identity(lock, root)
-    try:
-        listed = capture_cmd(
-            [
-                "docker",
-                "images",
-                "--filter",
-                f"label=org.libmpv-build.identity={identity}",
-                "--format",
-                "{{.Repository}}:{{.Tag}}",
-            ],
-            cwd=root,
+def run_container_command(
+    lock: LockFile,
+    command: list[str],
+    *,
+    mounts: list[tuple[Path, bool]] | None = None,
+    root: Path = ROOT,
+) -> None:
+    """Run a module command with the project and optional paths mounted."""
+    root = root.resolve()
+    image = build_container_image(lock, root=root)
+    arguments = [
+        "docker",
+        "run",
+        "--rm",
+        "--user",
+        f"{os.getuid()}:{os.getgid()}",
+        "--env",
+        "HOME=/tmp",
+        "--workdir",
+        "/workspace",
+    ]
+    if "SOURCE_DATE_EPOCH" in os.environ:
+        arguments.extend(["--env", f"SOURCE_DATE_EPOCH={os.environ['SOURCE_DATE_EPOCH']}"])
+    mount_access = {root: False}
+    for path, read_only in mounts or []:
+        source = path.expanduser().resolve()
+        mount_access[source] = mount_access.get(source, True) and read_only
+    for source in sorted(mount_access, key=lambda path: len(path.parts)):
+        destination = (
+            Path("/workspace") / source.relative_to(root)
+            if source.is_relative_to(root)
+            else source
         )
-    except subprocess.CalledProcessError as error:
-        raise RuntimeError("Could not query local container images") from error
-    candidates = sorted(
-        (
-            line.strip()
-            for line in listed.splitlines()
-            if re.fullmatch(r"libmpv-build:local-\S+", line.strip())
-        ),
-        reverse=True,
-    )
-    return candidates[0] if candidates else None
+        suffix = ":ro" if mount_access[source] else ""
+        arguments.extend(["-v", f"{source}:{destination}{suffix}"])
+    arguments.extend([image, *command])
+    run_cmd(arguments, cwd=root)
 
 
 def run_in_container(
@@ -490,7 +513,6 @@ def run_in_container(
     ndk: str | None,
     toolchain: str | None,
     verify_cache: bool,
-    no_clean_dist: bool,
     mpv_commit: str | None = None,
     root: Path = ROOT,
 ) -> None:
@@ -498,32 +520,25 @@ def run_in_container(
         local_ndk = find_local_android_ndk()
         if local_ndk is not None:
             ndk = str(local_ndk)
-    image = build_container_image(lock, root=root)
-
+    root = root.resolve()
     selection = ["--all"] if build_all else ["--target", targets[0]]
-    command: list[str] = [
-        "docker",
-        "run",
-        "--rm",
-        "--user",
-        f"{os.getuid()}:{os.getgid()}",
-        "-v",
-        f"{root}:/workspace",
-    ]
-    extra_args: list[str] = [*selection]
+    command = ["build", *selection]
     if verify_cache:
-        extra_args.append("--verify-cache")
-    if no_clean_dist:
-        extra_args.append("--no-clean-dist")
+        command.append("--verify-cache")
     if mpv_commit:
-        extra_args += ["--mpv-commit", mpv_commit]
+        command.extend(["--mpv-commit", mpv_commit])
+    mounts: list[tuple[Path, bool]] = []
     for value, option in ((ndk, "--ndk"), (toolchain, "--toolchain")):
         if value:
-            mount = str(Path(value).expanduser().resolve())
-            command += ["-v", f"{mount}:{mount}:ro"]
-            extra_args += [option, mount]
-    command += [image, *extra_args]
-    run_cmd(command, cwd=root)
+            source = Path(value).expanduser().resolve()
+            destination = (
+                Path("/workspace") / source.relative_to(root)
+                if source.is_relative_to(root)
+                else source
+            )
+            mounts.append((source, True))
+            command.extend([option, str(destination)])
+    run_container_command(lock, command, mounts=mounts, root=root)
 
 
 def build_targets(
@@ -533,7 +548,6 @@ def build_targets(
     ndk: str | None = None,
     toolchain: str | None = None,
     verify_cache: bool = False,
-    clean_dist_flag: bool = True,
     mpv_commit: str | None = None,
     root: Path = ROOT,
 ) -> list[dict]:
@@ -545,7 +559,6 @@ def build_targets(
             ndk=ndk,
             toolchain=toolchain,
             verify_cache=verify_cache,
-            no_clean_dist=(not clean_dist_flag),
             mpv_commit=mpv_commit,
             root=root,
         )
@@ -559,12 +572,11 @@ def build_targets(
     with contextlib.ExitStack() as stack:
         for target in sorted(set(targets)):
             stack.enter_context(target_lock(root / "build", target))
-        if clean_dist_flag:
-            clean_dist(
-                root / "dist",
-                effective_lock.artifact_id,
-                targets,
-            )
+        clean_dist(
+            root / "dist",
+            effective_lock.artifact_id,
+            targets,
+        )
         for target in targets:
             receipts.append(
                 TargetBuilder(

@@ -431,9 +431,9 @@ class PackageAndDistTests(unittest.TestCase):
                     dist,
                     lock_override=master_lock,
                 )
-            self.assertEqual(receipt["shortCommit"], "a1b2c3d")
+            self.assertEqual(receipt["shortCommit"], "a1b2c3d-r1")
             self.assertEqual(receipt["commit"], "a" * 40)
-            self.assertTrue((dist / "libmpv-a1b2c3d-linux-x64.zip").is_file())
+            self.assertTrue((dist / "libmpv-a1b2c3d-r1-linux-x64.zip").is_file())
             self.assertEqual(
                 verify_mock.call_args.kwargs["built_headers_dir"],
                 prefix / "include/mpv",

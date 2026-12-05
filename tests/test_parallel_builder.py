@@ -31,6 +31,7 @@ class ParallelBuilderTests(unittest.TestCase):
                     ),
                     mock.patch("libmpv_build.builder.TargetBuilder") as target_builder,
                     mock.patch("libmpv_build.builder.run_in_container") as run,
+                    mock.patch("libmpv_build.builder.clean_dist") as clean,
                 ):
                     receipts = build_targets(
                         lock,
@@ -38,7 +39,6 @@ class ParallelBuilderTests(unittest.TestCase):
                         ndk="/sdk/ndk",
                         toolchain="/sdk/mingw",
                         verify_cache=True,
-                        clean_dist_flag=False,
                         mpv_commit="c" * 40,
                         root=root,
                     )
@@ -47,6 +47,7 @@ class ParallelBuilderTests(unittest.TestCase):
                     lock, root / ".cache", mpv_commit="c" * 40
                 )
                 run.assert_not_called()
+                clean.assert_called_once_with(root / "dist", lock.artifact_id, targets)
                 self.assertEqual(len(receipts), len(targets))
                 self.assertEqual(target_builder.call_count, len(targets))
                 for target, call in zip(targets, target_builder.call_args_list):
@@ -77,7 +78,6 @@ class ParallelBuilderTests(unittest.TestCase):
                             ndk="/sdk/ndk",
                             toolchain="/sdk/mingw",
                             verify_cache=True,
-                            clean_dist_flag=False,
                             mpv_commit="c" * 40,
                             root=root,
                         ),
@@ -90,7 +90,6 @@ class ParallelBuilderTests(unittest.TestCase):
                     ndk="/sdk/ndk",
                     toolchain="/sdk/mingw",
                     verify_cache=True,
-                    no_clean_dist=True,
                     mpv_commit="c" * 40,
                     root=root,
                 )

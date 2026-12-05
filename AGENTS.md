@@ -8,7 +8,7 @@ This repository builds the libmpv runtime. The build system is the pure-stdlib `
 | --- | --- |
 | `libmpv_build/` | CLI, snapshot/config loading, sources, toolchains, recipes, DAG builder, verification, packaging, update, release notes |
 | `build-config.json` | Single source of truth for compiler/linker flags, optimization tiers, recipe options, FFmpeg whitelists, patch anchors, update pins, and verification allowlists |
-| `dependencies.json` | Top-level `commit` (`mpv`), toolchain URLs/baseline, and per-dependency tracking/version snapshots (`commit`, `date`, `branch`/`tag`/`url`, without `release` or `sha256` locks) |
+| `dependencies.json` | Top-level `commit` (`mpv`) and `revision` (`-r<N>`), toolchain URLs/baseline, and per-dependency tracking/version snapshots (`commit`, `date`, `branch`/`tag`/`url`, without `release` or `sha256` locks) |
 | `targets.json` | Per-target platform parameters and configure options |
 | `patches/` | Android and desktop export maps |
 | `licenses/` | Third-party licenses |
@@ -32,8 +32,9 @@ Implement the current contract directly; do not add compatibility shims, migrati
 ## Build, Verify and Package Rules
 
 - All four targets build inside the Ubuntu 26.04 Docker image. Host `build` commands automatically launch the container; the container's build process compiles directly without starting another container
+- Host `package` and `verify` commands use the same container; Linux verification always includes the load/init smoke test
 - Default builds pull upstream tracking branches (`mpv` `master`, `ffmpeg`, `libplacebo`, `libass`, `dav1d`, `shaderc`, `spirv-cross`, `nv-codec-headers`, `vulkan-headers` and dynamic submodules/`DEPS`) directly; `--mpv-commit` overrides `mpv` without modifying `dependencies.json`
-- `dependencies.json` records `commit` and `date` snapshots (plus top-level `commit` for `mpv`) without `release` or `sha256` locks; `update` refreshes snapshots for tracking dependencies unless `--mpv-commit` is supplied
+- `dependencies.json` records `commit`, `revision` and per-dependency `commit`/`date` snapshots without `release` or `sha256` locks; `update` refreshes snapshots for tracking dependencies (resetting `revision` to `1` on `mpv` commit change, incrementing on other dependency changes, or accepting `--revision`) unless `--mpv-commit` is supplied
 - `dist` is cleaned before each build: remove old commits and the selected targets' previous output, keep only the current `mpv` short-hash's other targets so single-target builds can run in parallel, and clean once for `--all`
 - Binary verification (`verify`) gates packaging and must not be weakened or made skippable: ELF/PE architecture, Android 16 KiB alignment and `av_jni_set_java_vm`, Linux `GLIBC <= 2.43` and `DT_NEEDED` allowlist, Windows PE system DLL allowlist, `mpv_*`-only exports, built `include/mpv/*.h` completeness, and the Linux `ctypes` smoke test
 - Allowlists (`config.py`) change only with a concrete reason; never widen them to make a build pass

@@ -10,10 +10,11 @@ import sys
 from pathlib import Path
 
 from . import ROOT
-from .builder import build_container_image, build_targets
+from .builder import build_container_image, build_targets, run_container_command
 from .config import TARGETS, load_lock
 from .locks import target_lock
 from .package import package_target
+from .process import in_build_container
 from .release_notes import generate_release_notes, resolve_baseline_lock
 from .update import run_update
 from .verify import VerificationError, verify_path
@@ -39,9 +40,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Perform strict byte-for-byte cache verification against archives",
     )
     build_p.add_argument(
-        "--no-clean-dist", action="store_true", help="Skip dist cleanup before building"
-    )
-    build_p.add_argument(
         "--mpv-commit",
         help="Build a specific mpv commit/ref instead of latest refs/heads/master",
     )
@@ -65,9 +63,6 @@ def _build_parser() -> argparse.ArgumentParser:
     ver_p.add_argument(
         "--path", type=Path, required=True, help="Path to built library or delivery ZIP"
     )
-    ver_p.add_argument(
-        "--smoke", action="store_true", help="Run Linux ctypes load/init smoke test"
-    )
 
     upd_p = subparsers.add_parser(
         "update",
@@ -75,11 +70,18 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     upd_p.add_argument("--lock", type=Path, default=ROOT / "dependencies.json")
     upd_p.add_argument("--cache", type=Path, default=ROOT / ".cache")
-    upd_p.add_argument("--write", action="store_true")
+    upd_p.add_argument(
+        "--write", action="store_true", help="Write the resolved snapshot (default: preview)"
+    )
     upd_p.add_argument("--commit", action="store_true")
     upd_p.add_argument(
         "--mpv-commit",
         help="Resolve an explicit mpv commit without modifying dependencies.json",
+    )
+    upd_p.add_argument(
+        "--revision",
+        type=int,
+        help="Override the top-level revision number (defaults to auto-increment/reset)",
     )
     upd_p.add_argument("--github-output", type=Path)
 
@@ -90,7 +92,7 @@ def _build_parser() -> argparse.ArgumentParser:
     notes_p.add_argument("--sums", type=Path, default=ROOT / "dist/SHA256SUMS")
     notes_p.add_argument(
         "--tag",
-        help="Release tag (defaults to mpv-<short_commit>)",
+        help="Release tag (defaults to <short_commit>-r<revision>)",
     )
     notes_p.add_argument("--commit", default="HEAD")
     notes_p.add_argument(
@@ -102,6 +104,20 @@ def _build_parser() -> argparse.ArgumentParser:
     notes_p.add_argument("--output", type=Path)
 
     return parser
+
+
+def _container_path(
+    path: Path, mounts: list[tuple[Path, bool]], *, read_only: bool
+) -> Path:
+    resolved = path.expanduser().resolve()
+    project = ROOT.resolve()
+    if resolved.is_relative_to(project):
+        return Path("/workspace") / resolved.relative_to(project)
+    mount = resolved
+    while not mount.exists():
+        mount = mount.parent
+    mounts.append((mount, read_only))
+    return resolved
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -119,7 +135,6 @@ def main(argv: list[str] | None = None) -> int:
             ndk=args.ndk,
             toolchain=args.toolchain,
             verify_cache=args.verify_cache,
-            clean_dist_flag=not args.no_clean_dist,
             mpv_commit=args.mpv_commit,
         )
         if receipts:
@@ -127,11 +142,29 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "container-image":
+        if in_build_container():
+            parser.error("container-image must be run on the host")
         lock = load_lock(ROOT / "dependencies.json")
         print(build_container_image(lock))
         return 0
 
     if args.command == "package":
+        if not in_build_container():
+            mounts: list[tuple[Path, bool]] = []
+            prefix = _container_path(args.prefix, mounts, read_only=True)
+            output = _container_path(args.output, mounts, read_only=False)
+            strip = args.strip
+            if Path(strip).is_absolute() or "/" in strip:
+                strip = str(_container_path(Path(strip), mounts, read_only=True))
+            run_container_command(
+                load_lock(ROOT / "dependencies.json"),
+                [
+                    "package", "--target", args.target, "--prefix", str(prefix),
+                    "--output", str(output), "--strip", strip,
+                ],
+                mounts=mounts,
+            )
+            return 0
         with target_lock(ROOT / "build", args.target):
             receipt = package_target(
                 args.target,
@@ -143,10 +176,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "verify":
+        if not in_build_container():
+            mounts = []
+            path = _container_path(args.path, mounts, read_only=True)
+            run_container_command(
+                load_lock(ROOT / "dependencies.json"),
+                ["verify", "--target", args.target, "--path", str(path)],
+                mounts=mounts,
+            )
+            return 0
         report = verify_path(
             args.target,
             args.path,
-            run_smoke=args.smoke,
+            run_smoke=args.target == "linux-x64",
         )
         print(json.dumps(report, indent=4))
         return 0
@@ -158,6 +200,7 @@ def main(argv: list[str] | None = None) -> int:
             write=args.write,
             commit=args.commit,
             mpv_commit=args.mpv_commit,
+            revision=args.revision,
             github_output=args.github_output,
         )
         print(json.dumps(result, indent=4))
@@ -167,7 +210,12 @@ def main(argv: list[str] | None = None) -> int:
         current = json.loads(args.lock.read_text(encoding="utf-8"))
         sums_text = args.sums.read_text(encoding="utf-8") if args.sums.is_file() else ""
         effective_mpv = args.mpv_commit or current.get("commit", "")
-        tag = args.tag or f"mpv-{effective_mpv[:7]}"
+        effective_revision = (
+            current.get("revision", 1)
+            if effective_mpv == current.get("commit")
+            else 1
+        )
+        tag = args.tag or f"{effective_mpv[:7]}-r{effective_revision}"
         baseline, label = (
             (None, None)
             if args.mpv_commit and args.mpv_commit != current.get("commit")

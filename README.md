@@ -15,19 +15,19 @@ python3 -m libmpv_build <build|container-image|package|verify|update|release-not
 | `windows-x64` | `libmpv-2.dll` | Windows 10 x64 / UCRT，x86-64-v2 | D3D11、OpenGL、NVDEC/CUDA、WASAPI、DirectWrite |
 | `linux-x64` | `libmpv.so.2` | glibc ≤ 2.43（Ubuntu 26.04 基线），x86-64-v2 | OpenGL/EGL、X11、Wayland（`egl-wayland`、`dmabuf-wayland`）、VAAPI、VDPAU、NVDEC/CUDA、PulseAudio、ALSA |
 
-每个目标输出一个确定性 ZIP：`dist/libmpv-<short_hash>-<target>.zip`（`<short_hash>` 为本次构建的 `mpv` 提交短哈希），内含单个已 strip 的运行库，并在 `dist/SHA256SUMS` 中记录摘要。
+每个目标输出一个确定性 ZIP：`dist/libmpv-<short_hash>-r<revision>-<target>.zip`（`<short_hash>` 为本次构建的 `mpv` 提交短哈希，`<revision>` 来自 `dependencies.json` 顶层 `revision`），内含单个已 strip 的运行库，并在 `dist/SHA256SUMS` 中记录摘要。
 
 - 第三方库全部静态链接进运行库，仅依赖各平台的系统图形/音频接口；Windows 上 `libass` 使用 DirectWrite（不带 `fontconfig`），`libxml2` 全平台仅启用精简解析供 FFmpeg MPEG-DASH 与 Android/Linux `fontconfig` 使用
 - 分层优化 + Full LTO：`zlib-ng`、`dav1d` 使用 `-O3`，`ffmpeg`、`libass`、`libplacebo`、`mpv` 使用 `-O2`，`freetype`、`harfbuzz`、`shaderc`、`spirv-cross` 使用 `-Os`，其余第三方库使用 `-Oz`，统一启用 Full LTO（`-flto=full` 与 `-Wl,--lto-O2`）、`-fno-math-errno`、`-fvisibility=hidden`（Android FFmpeg 为保留 `av_jni_set_java_vm` 导出除外）、`-fno-semantic-interposition` 与 `--icf=safe`；Linux 启用 Full RELRO（`-Wl,-z,relro,-z,now`），`uchardet`/`libplacebo` 关闭 C++ 异常与 RTTI，`fribidi` 跳过未使用的 CLI 工具，且 x86_64 专属参数（`dav1d` `stack_alignment=16`、`uchardet` `CHECK_SSE2`）仅对 `x86_64` 生效
 - 发布策略由 `build-config.json` 统一控制：通用 `-DNDEBUG` 配合 Meson 的 `debug=false`、`b_ndebug=true` 关闭调试信息、普通开发断言和 mpv TA 内存调试，保留独立的 `mp_assert` 检查。CMake 将所选优化等级传入通用 C/C++ flags，避免 zlib-ng 将显式 `-O3` 降为 `-O2`；配方附加的 C++ 参数在平台初始化参数之后应用，确保 Android 上 `uchardet` 的异常与 RTTI 禁用设置生效，同时保留平台加固参数
-- 保留 stream callback、主流与经典全覆盖的精简 FFmpeg 解码/解复用白名单、ASS 字幕 + `uchardet` 自动编码检测（Windows 用 `win-iconv`，Android 静态合入 GNU `libiconv`）、HLS + MPEG-DASH、`screenshot-raw` 及各平台渲染/音频后端；Linux 通过前缀构建固定版本的 `wayland 1.26.0`（仅保留 `wayland-scanner` 与头文件）和 `wayland-protocols 1.50` 启用完整 Wayland/EGL/dmabuf/VAAPI 支持，并直接链接 Ubuntu 26.04 系统 `libwayland-*`（1.24.0）
+- 保留 stream callback、主流与经典全覆盖的精简 FFmpeg 解码/解复用白名单、ASS 字幕 + `uchardet` 自动编码检测（Windows 用 `win-iconv`，Android 静态合入 GNU `libiconv`）、HLS + MPEG-DASH、`screenshot-raw` 及各平台渲染/音频后端；Linux 启用 `drm` 以编入 VAAPI 的 EGL DMA-BUF 互操作，并通过前缀构建固定版本的 `wayland 1.26.0`（仅保留 `wayland-scanner` 与头文件）和 `wayland-protocols 1.50` 启用完整 Wayland/EGL/dmabuf/VAAPI 支持，直接链接 Ubuntu 26.04 系统 `libwayland-*`（1.24.0）、`libdrm.so.2` 与 `libdisplay-info.so.3`
 - 对外仅导出 `mpv_*` 符号（Android 额外导出 `av_jni_set_java_vm`）
 
 Vulkan 后端保持关闭，但 libplacebo 的占位实现仍引用 Vulkan 公共类型，因此四平台保留 `vulkan-headers` 作为编译期依赖；它不增加运行库动态依赖。
 
 ## 依赖版本策略
 
-`dependencies.json` 顶层 `commit` 记录 `mpv` 提交快照，各依赖的 `commit` 与 `date` 记录源码快照，归档源码与工具链按 URL 标识缓存。对齐官方 `mpv` 的 CI 构建策略：
+`dependencies.json` 顶层 `commit` 记录 `mpv` 提交快照、`revision` 记录同提交下的扩展版本号（从 `1` 起算），各依赖的 `commit` 与 `date` 记录源码快照，归档源码与工具链按 URL 标识缓存。对齐官方 `mpv` 的 CI 构建策略：
 
 | 类别 | 内容 |
 | --- | --- |
@@ -61,7 +61,7 @@ python3 -m libmpv_build build --target windows-x64
 python3 -m libmpv_build build --target android-x86_64
 ```
 
-宿主上的 `build` 默认查找并复用与当前 `Dockerfile` 内容和 Linux 基础镜像标识匹配的本地镜像；没有匹配镜像时才构建。新镜像仍按分钟命名为 `libmpv-build:local-YYYYMMDDHHMM`，复用时保留原标签，不创建新标签。修改 mpv 或其他源码依赖的提交、编译参数不会触发镜像重建。
+宿主上的 `build` 查找并复用与当前 `Dockerfile` 内容和 Linux 基础镜像标识匹配的本地镜像，缺少匹配镜像时自动构建。镜像按这些输入的 SHA-256 前 12 位命名为 `libmpv-build:local-<digest>`，与 SDL 构建仓库使用相同的摘要命名方式。
 
 也可以提前准备镜像；`container-image` 同样优先复用匹配镜像：
 
@@ -80,7 +80,6 @@ Docker 查询失败会直接报错，不会自动触发镜像构建。
 | `--ndk DIR` | 使用本机 NDK（须支持 API 28+）；容器内以只读方式挂载 |
 | `--toolchain DIR` | 使用本机 llvm-mingw UCRT 工具链 |
 | `--verify-cache` | 对源码/工具链缓存执行全量树校验 |
-| `--no-clean-dist` | 跳过构建前的 `dist` 清理 |
 | `--mpv-commit REF` | 指定 `mpv` 提交 SHA 或引用构建，不指定时默认拉取上游 `refs/heads/master` 最新提交 |
 
 构建自动使用全部可用逻辑 CPU。并行度在构建容器内根据当前进程的 CPU affinity（含 cpuset 限制）及 cgroup v1/v2 CPU 配额计算，取最严格限制；配额不足整数核时向上取整，至少运行一个任务。
@@ -100,15 +99,17 @@ Docker 查询失败会直接报错，不会自动触发镜像构建。
 
 ## 校验与打包
 
-`build` 结束时会自动执行打包，打包前强制运行二进制校验门禁。两者也可单独调用：
+`build` 结束时自动执行打包，打包前强制运行二进制校验门禁。宿主上的独立 `package`、`verify` 同样自动进入构建容器，Linux 验证自动执行装载和初始化冒烟。两者也可单独调用。
 
 ```sh
 # 校验运行库文件或交付 ZIP
-python3 -m libmpv_build verify --target linux-x64 --path dist/libmpv-b0841e8-linux-x64.zip --smoke
+python3 -m libmpv_build verify --target linux-x64 --path dist/libmpv-6a98198-r1-linux-x64.zip
 
 # 对已构建的 prefix 重新打包
 python3 -m libmpv_build package --target linux-x64 --prefix build/linux-x64/prefix
 ```
+
+独立打包保留 `--output DIR` 与 `--strip TOOL`，支持仓库外的 prefix 和输出路径。仓库外的输入 prefix 只读挂载，打包临时文件写入容器临时目录。容器使用宿主 UID/GID，并将 `HOME` 设为可写的 `/tmp`。
 
 `verify` 的检查项：
 
@@ -116,7 +117,7 @@ python3 -m libmpv_build package --target linux-x64 --prefix build/linux-x64/pref
 | --- | --- |
 | 全部 | ELF/PE 架构正确；仅导出 `mpv_*` 公开符号，无第三方符号泄漏 |
 | Android | `PT_LOAD` 16 KiB 对齐；导出 `av_jni_set_java_vm`；`DT_NEEDED` 仅限系统库白名单；禁止 API 30+ 标准 `DT_RELR`（保留 Android RELR） |
-| Linux | 所需 `GLIBC` 符号版本 ≤ 2.43；`DT_NEEDED` 白名单；`--smoke` 通过 `ctypes` 装载并初始化 |
+| Linux | 所需 `GLIBC` 符号版本 ≤ 2.43；`DT_NEEDED` 白名单；通过 `ctypes` 装载并初始化 |
 | Windows | PE32+ AMD64 DLL；导入仅限系统 DLL 白名单；禁止转发导出和无名序号导出 |
 
 `build-config.json` 可增加必须导出的公共 API，但不能删掉应用依赖的 stream callback、render callback、命令结果等最低运行契约。
@@ -131,13 +132,15 @@ python3 -m libmpv_build package --target linux-x64 --prefix build/linux-x64/pref
 
 ## 快照更新与发布说明
 
+`update` 默认预览上游快照变化，`--write` 写入 `dependencies.json`。两个构建仓库使用相同的预览和写入方式。
+
 ```sh
 python3 -m libmpv_build update                    # 解析上游最新跟踪分支快照
 python3 -m libmpv_build update --write --commit   # 写入 dependencies.json 快照（含顶层 commit）并提交
 python3 -m libmpv_build release-notes --output release-notes.md
 ```
 
-- `update --write --commit` 解析所有跟踪 `master`/`main` 的上游依赖与动态子模块/`DEPS`，更新各依赖的 `commit`/`date` 以及顶层 `commit` 并提交；若指定 `--mpv-commit`，不会更新 `dependencies.json`。
+- `update --write --commit` 解析所有跟踪 `master`/`main` 的上游依赖与动态子模块/`DEPS`，更新各依赖的 `commit`/`date` 以及顶层 `commit` 并提交（`mpv` 提交变化时重置 `revision` 为 `1`，仅其他依赖或工具链变化时自增 `revision`，也可通过 `--revision N` 或直接编辑 `dependencies.json` 手动调整）；若指定 `--mpv-commit`，不会更新 `dependencies.json`。
 - `release-notes` 根据当前快照、`SHA256SUMS` 与基线快照生成 Markdown 发布说明。
 - Wayland 维持固定版本 `1.26.0`（仅保留 `wayland-scanner` 与头文件）和 `wayland-protocols 1.50`，运行库直接链接 Ubuntu 26.04 系统 `libwayland-*`（1.24.0），原生支持 `wl_display_create_queue_with_name` 与 `wl_fixes_interface` 无需兼容补丁。
 
@@ -148,10 +151,10 @@ python3 -m libmpv_build release-notes --output release-notes.md
 | 触发 | 行为 |
 | --- | --- |
 | `pull_request` | 运行单元测试 |
-| `schedule`（每日 UTC 20:30，北京时间次日 04:30） | 同步上游跟踪分支 `commit`/`date` 快照到 `dependencies.json` 并推送；随后构建四个目标，有更新且构建校验全部通过时发布 `mpv-<short_hash>` Release |
+| `schedule`（每日 UTC 20:30，北京时间次日 04:30） | 同步上游跟踪分支 `commit`/`date` 快照到 `dependencies.json` 并推送；随后构建四个目标，有更新且构建校验全部通过时发布 `<short_hash>-r<revision>` Release |
 | `workflow_dispatch` | 可选填写 `mpv_commit`（留空则跟踪最新 `master`）与勾选 `publish`；填写 `mpv_commit` 时不更新 `dependencies.json` |
 
-所有模式都先运行单元测试。勾选 `publish=true` 或定时任务有更新时，以 `mpv-<short_hash>` 作为 tag 发布或更新 GitHub Release（上传四平台 ZIP、`SHA256SUMS` 与 `release-notes.md`）。
+所有模式都先运行单元测试。勾选 `publish=true` 或定时任务有更新时，以 `<short_hash>-r<revision>` 作为 tag 发布或更新 GitHub Release（上传四平台 ZIP、`SHA256SUMS` 与 `release-notes.md`）。
 
 ## 仓库结构
 

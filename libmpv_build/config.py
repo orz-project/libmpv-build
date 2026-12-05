@@ -168,11 +168,12 @@ class LockFile:
     toolchains: dict[str, ToolchainSpec]
     dependencies: dict[str, DependencySpec]
     raw: dict[str, Any]
+    revision: int = 1
     short_commit: str | None = None
 
     @property
     def artifact_id(self) -> str:
-        return self.short_commit or self.commit[:7]
+        return f"{self.short_commit or self.commit[:7]}-r{self.revision}"
 
     def dependency_dicts_for_target(self, target: str) -> dict[str, dict[str, Any]]:
         return {
@@ -272,6 +273,9 @@ def load_lock(path: Path | None = None) -> LockFile:
     top_commit = raw.get("commit", "")
     if not isinstance(top_commit, str) or not COMMIT_RE.fullmatch(top_commit):
         raise ValueError("Top-level commit must be a 40-character hexadecimal Git SHA")
+    revision = raw.get("revision")
+    if type(revision) is not int or revision < 1:
+        raise ValueError("Top-level revision must be a positive integer")
     toolchains_raw = _object(raw.get("toolchains"), "Toolchains")
     if set(toolchains_raw) != {"android", "windows", "linux"}:
         raise ValueError("Toolchains must define Android, Windows, and Linux")
@@ -394,6 +398,7 @@ def load_lock(path: Path | None = None) -> LockFile:
         toolchains=toolchains,
         dependencies=dependencies,
         raw=raw,
+        revision=revision,
     )
 
 

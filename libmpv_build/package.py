@@ -293,9 +293,7 @@ def package_target(
 
     prefix_inputs = prefix_snapshot()
     _validate_build_info(lock, profile, prefix, root)
-    with tempfile.TemporaryDirectory(
-        prefix=".package-", dir=prefix.parent
-    ) as temporary:
+    with tempfile.TemporaryDirectory(prefix=".package-") as temporary:
         stage = Path(temporary)
         runtime = stage / "runtime"
         runtime.mkdir(parents=True)

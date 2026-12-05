@@ -168,6 +168,16 @@ def _write_update(
     )
 
 
+def _snapshot_without_revision(lock_raw: dict) -> dict:
+    return {k: v for k, v in lock_raw.items() if k != "revision"}
+
+
+def _validate_revision(revision: int) -> int:
+    if type(revision) is not int or revision < 1:
+        raise ValueError("Revision must be a positive integer")
+    return revision
+
+
 def run_update(
     *,
     lock_path: Path,
@@ -175,23 +185,43 @@ def run_update(
     write: bool = False,
     commit: bool = False,
     mpv_commit: str | None = None,
+    revision: int | None = None,
     github_output: Path | None = None,
     root: Path = ROOT,
 ) -> dict:
     root = root.resolve()
     if commit:
         lock_path.resolve().relative_to(root)
+    if revision is not None:
+        _validate_revision(revision)
     with file_lock(root / ".cache/locks/update.lock"):
         original_text = lock_path.read_text(encoding="utf-8")
         original = json.loads(original_text)
         _validate_candidate(original, root)
+        original_revision = original["revision"]
         if mpv_commit is not None:
             candidate = resolve_upstream_snapshot(
                 original, cache_root, mpv_commit=mpv_commit
             )
+            if revision is not None:
+                candidate["revision"] = revision
+            elif candidate["commit"] == original["commit"]:
+                candidate["revision"] = original_revision
+            else:
+                candidate["revision"] = 1
             changed = False
         else:
             candidate = resolve_upstream_snapshot(original, cache_root)
+            if revision is not None:
+                candidate["revision"] = revision
+            elif candidate["commit"] != original["commit"]:
+                candidate["revision"] = 1
+            elif _snapshot_without_revision(candidate) != _snapshot_without_revision(
+                original
+            ):
+                candidate["revision"] = original_revision + 1
+            else:
+                candidate["revision"] = original_revision
             _validate_candidate(candidate, root)
             changed = original != candidate
             if changed and (write or commit):
@@ -219,12 +249,14 @@ def run_update(
     short_hash = short_commit_hash(
         "mpv", candidate["dependencies"]["mpv"], cache_root, mpv_sha
     )
-    release_tag = f"mpv-{short_hash}"
+    resolved_revision = candidate["revision"]
+    release_tag = f"{short_hash}-r{resolved_revision}"
     result = {
         "changed": changed,
         "dependencies": len(candidate["dependencies"]),
         "commit": mpv_sha,
         "shortCommit": short_hash,
+        "revision": resolved_revision,
         "releaseTag": release_tag,
     }
     if github_output is not None:
@@ -237,6 +269,7 @@ def run_update(
                 f"commit={head_commit}\n"
                 f"mpv_commit={mpv_sha}\n"
                 f"short_hash={short_hash}\n"
+                f"revision={resolved_revision}\n"
                 f"release_tag={release_tag}\n"
             )
     return result

@@ -94,6 +94,7 @@
             "egl=enabled",
             "wayland=enabled",
             "egl-wayland=enabled",
+            "drm=enabled",
             "vaapi=enabled",
             "vaapi-x11=enabled",
             "vaapi-wayland=enabled",

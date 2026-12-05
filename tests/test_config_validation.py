@@ -78,6 +78,18 @@ class ConfigValidationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_lock(path)
 
+        for invalid_revision in (None, False, True, 0, -1, "1"):
+            with self.subTest(revision=invalid_revision), tempfile.TemporaryDirectory() as td:
+                candidate = copy.deepcopy(original)
+                if invalid_revision is None:
+                    candidate.pop("revision", None)
+                else:
+                    candidate["revision"] = invalid_revision
+                path = Path(td) / "dependencies.json"
+                path.write_text(json.dumps(candidate), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "revision"):
+                    load_lock(path)
+
     def test_lock_rejects_git_pins_with_a_tarball_parent(self) -> None:
         candidate = copy.deepcopy(load_lock().raw)
         candidate["dependencies"]["freetype_dlg"]["pinFrom"]["parent"] = "libiconv"

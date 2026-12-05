@@ -112,12 +112,14 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
             )
             self.assertFalse(result["changed"])
             self.assertEqual(result["commit"], pinned)
-            self.assertEqual(result["releaseTag"], "mpv-ccccccc")
+            self.assertEqual(result["revision"], 1)
+            self.assertEqual(result["releaseTag"], "ccccccc-r1")
             self.assertEqual(lock_path.read_text(encoding="utf-8"), original_text)
             output_text = gh_out.read_text(encoding="utf-8")
             self.assertIn("changed=false", output_text)
             self.assertIn(f"mpv_commit={pinned}", output_text)
-            self.assertIn("release_tag=mpv-ccccccc", output_text)
+            self.assertIn("revision=1", output_text)
+            self.assertIn("release_tag=ccccccc-r1", output_text)
 
     def test_run_update_commits_updated_dependencies_json(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -166,7 +168,110 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
             self.assertEqual(committed, ["dependencies.json"])
             self.assertEqual(git("diff", "--cached", "--name-only"), "unrelated.txt")
             self.assertTrue(result["changed"])
+            self.assertEqual(result["revision"], 1)
+            self.assertEqual(result["releaseTag"], "0000000-r1")
             self.assertEqual(json.loads(lock_path.read_text())["commit"], new_mpv)
+
+    def test_run_update_revision_auto_increments_resets_and_supports_override(
+        self,
+    ) -> None:
+        original = copy.deepcopy(load_lock().raw)
+        original["revision"] = 2
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            lock_path = root / "dependencies.json"
+            lock_path.write_text(json.dumps(original), encoding="utf-8")
+
+            # 1) No change keeps revision=2
+            with (
+                mock.patch(
+                    "libmpv_build.update.resolve_upstream_snapshot",
+                    return_value=copy.deepcopy(original),
+                ),
+                mock.patch(
+                    "libmpv_build.update.short_commit_hash",
+                    return_value="6a98198",
+                ),
+            ):
+                unchanged = run_update(
+                    lock_path=lock_path,
+                    cache_root=root / "cache",
+                    write=True,
+                    root=root,
+                )
+            self.assertFalse(unchanged["changed"])
+            self.assertEqual(unchanged["revision"], 2)
+            self.assertEqual(unchanged["releaseTag"], "6a98198-r2")
+
+            # 2) Non-mpv dependency change increments revision 2 -> 3
+            dep_changed = copy.deepcopy(original)
+            dep_changed["dependencies"]["ffmpeg"]["commit"] = "f" * 40
+            with (
+                mock.patch(
+                    "libmpv_build.update.resolve_upstream_snapshot",
+                    return_value=dep_changed,
+                ),
+                mock.patch(
+                    "libmpv_build.update.short_commit_hash",
+                    return_value="6a98198",
+                ),
+            ):
+                bumped = run_update(
+                    lock_path=lock_path,
+                    cache_root=root / "cache",
+                    write=True,
+                    root=root,
+                )
+            self.assertTrue(bumped["changed"])
+            self.assertEqual(bumped["revision"], 3)
+            self.assertEqual(bumped["releaseTag"], "6a98198-r3")
+            self.assertEqual(json.loads(lock_path.read_text())["revision"], 3)
+
+            # 3) Manual revision override takes precedence
+            with (
+                mock.patch(
+                    "libmpv_build.update.resolve_upstream_snapshot",
+                    return_value=copy.deepcopy(json.loads(lock_path.read_text())),
+                ),
+                mock.patch(
+                    "libmpv_build.update.short_commit_hash",
+                    return_value="6a98198",
+                ),
+            ):
+                manual = run_update(
+                    lock_path=lock_path,
+                    cache_root=root / "cache",
+                    write=True,
+                    revision=7,
+                    root=root,
+                )
+            self.assertTrue(manual["changed"])
+            self.assertEqual(manual["revision"], 7)
+            self.assertEqual(manual["releaseTag"], "6a98198-r7")
+
+            # 4) mpv commit change resets revision to 1
+            mpv_changed = copy.deepcopy(json.loads(lock_path.read_text()))
+            mpv_changed["commit"] = "9" * 40
+            mpv_changed["dependencies"]["mpv"]["commit"] = "9" * 40
+            with (
+                mock.patch(
+                    "libmpv_build.update.resolve_upstream_snapshot",
+                    return_value=mpv_changed,
+                ),
+                mock.patch(
+                    "libmpv_build.update.short_commit_hash",
+                    return_value="9999999",
+                ),
+            ):
+                reset = run_update(
+                    lock_path=lock_path,
+                    cache_root=root / "cache",
+                    write=True,
+                    root=root,
+                )
+            self.assertTrue(reset["changed"])
+            self.assertEqual(reset["revision"], 1)
+            self.assertEqual(reset["releaseTag"], "9999999-r1")
 
     def test_update_validates_repository_before_invoking_git(self) -> None:
         with mock.patch("libmpv_build.update.run_retry") as git:
@@ -229,19 +334,19 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
 
         notes = generate_release_notes(
             current,
-            "abc123  libmpv-b0841e8-linux-x64.zip\n",
-            tag="mpv-b0841e8",
+            "abc123  libmpv-b0841e8-r1-linux-x64.zip\n",
+            tag="b0841e8-r1",
             commit="deadbeef",
             baseline=baseline,
-            baseline_label="mpv-1111111",
+            baseline_label="1111111-r1",
         )
-        self.assertIn("Release `mpv-b0841e8`", notes)
-        self.assertIn("依赖变更明细（对比 `mpv-1111111`）", notes)
+        self.assertIn("Release `b0841e8-r1`", notes)
+        self.assertIn("依赖变更明细（对比 `1111111-r1`）", notes)
         self.assertIn("| ffmpeg | 9.0 (`11111111`) | `222222222222` |", notes)
         self.assertIn("| bzip2 | 1.0.8 (`00000000`) | （移除） |", notes)
         self.assertIn("| toolchain:android | r29 | r30 |", notes)
         self.assertIn("当前依赖快照", notes)
-        self.assertIn("libmpv-b0841e8-linux-x64.zip", notes)
+        self.assertIn("libmpv-b0841e8-r1-linux-x64.zip", notes)
 
     def test_release_notes_falls_back_when_github_cli_is_unavailable(self) -> None:
         baseline = {"dependencies": {}}
@@ -258,9 +363,9 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
     def test_release_notes_baseline_skips_prereleases_and_current_tag(self) -> None:
         baseline = {"dependencies": {"mpv": {"version": "git-aaaaaaa"}}}
         releases = [
-            {"tagName": "mpv-bbbbbbb", "isPrerelease": False},
+            {"tagName": "bbbbbbb-r1", "isPrerelease": False},
             {"tagName": "0.43.0-rc1", "isPrerelease": True},
-            {"tagName": "mpv-aaaaaaa", "isPrerelease": False},
+            {"tagName": "aaaaaaa-r1", "isPrerelease": False},
         ]
         with mock.patch(
             "libmpv_build.release_notes.subprocess.run",
@@ -270,10 +375,10 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
             ],
         ) as run:
             self.assertEqual(
-                resolve_baseline_lock(current_tag="mpv-bbbbbbb"),
-                (baseline, "mpv-aaaaaaa"),
+                resolve_baseline_lock(current_tag="bbbbbbb-r1"),
+                (baseline, "aaaaaaa-r1"),
             )
-        self.assertIn("mpv-aaaaaaa:dependencies.json", run.call_args.args[0])
+        self.assertIn("aaaaaaa-r1:dependencies.json", run.call_args.args[0])
 
     def test_update_rejects_removed_required_gitlink_instead_of_reusing_old_pin(
         self,
