@@ -153,9 +153,25 @@ python3 -m libmpv_build release-notes --output release-notes.md
 | --- | --- |
 | `pull_request` | 运行单元测试 |
 | `schedule`（每日 UTC 20:30，北京时间次日 04:30） | 同步上游跟踪分支 `commit`/`date` 快照到 `dependencies.json` 并推送；随后构建四个目标，有更新且构建校验全部通过时发布 `<short_hash>-r<revision>` Release |
-| `workflow_dispatch` | 可选填写 `mpv_commit`（留空则跟踪最新 `master`）与勾选 `publish`。填写 `mpv_commit` 时不更新 `dependencies.json` |
+| `workflow_dispatch` | 通过 `mode` 选择操作、`publish` 选择发布策略；可选填写 `mpv_commit`（留空则跟踪最新 `master`）。填写 `mpv_commit` 时不更新 `dependencies.json` |
 
-所有模式都先运行单元测试。勾选 `publish=true` 或定时任务有更新时，以 `<short_hash>-r<revision>` 作为 tag 发布或更新 GitHub Release（上传四平台 ZIP、`SHA256SUMS` 与 `release-notes.md`）。
+手动触发的 `mode` 下拉列表默认选择 `build only`。
+
+| `mode` | 行为 |
+| --- | --- |
+| `build only` | 解析最新上游源码并构建四个目标，保留当前 `dependencies.json` 快照 |
+| `update only` | 更新、提交并推送依赖快照后结束 |
+| `update&build` | 更新、提交并推送依赖快照，再构建四个目标 |
+
+`publish` 下拉列表默认选择 `never publish`，发布均要求四个目标构建和校验成功。`update only` 在快照更新后结束。
+
+| `publish` | 行为 |
+| --- | --- |
+| `Always publish` | 构建成功后发布或更新 Release |
+| `never publish` | 仅按 `mode` 执行更新或构建 |
+| `only publish after updates` | 本次运行实际更新依赖快照且构建成功后发布或更新 Release |
+
+所有模式都先运行单元测试。Release 以 `<short_hash>-r<revision>` 作为 tag，包含四平台 ZIP、`SHA256SUMS` 与发布说明。
 
 ## 仓库结构
 

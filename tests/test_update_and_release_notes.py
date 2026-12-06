@@ -459,27 +459,28 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
         resolve.assert_not_called()
         self.assertEqual(lock["dependencies"]["freetype_dlg"], root_record)
 
-    def test_workflow_release_condition_respects_manual_publish_switch(self) -> None:
+    def test_workflow_release_condition_respects_publish_policy(self) -> None:
         workflow = (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
         release = workflow.split("\n  release:\n", 1)[1]
-        expression = next(
-            line.strip()[4:]
-            for line in release.splitlines()
-            if line.strip().startswith("if: ")
+        expression = " ".join(
+            release.split("    if: >-\n", 1)[1].split("    runs-on:", 1)[0].split()
         )
         expression = expression.replace("&&", " and ").replace("||", " or ")
         for event, changed, publish, result, expected in (
-            ("workflow_dispatch", "true", False, "success", False),
-            ("workflow_dispatch", "false", False, "success", False),
-            ("workflow_dispatch", "true", True, "success", True),
-            ("workflow_dispatch", "false", True, "success", True),
-            ("workflow_dispatch", "true", True, "failure", False),
-            ("workflow_dispatch", "true", True, "skipped", False),
-            ("workflow_dispatch", "true", True, "cancelled", False),
-            ("schedule", "true", False, "success", True),
-            ("schedule", "false", False, "success", False),
-            ("schedule", "true", False, "failure", False),
-            ("push", "true", False, "success", False),
+            ("workflow_dispatch", "true", "never publish", "success", False),
+            ("workflow_dispatch", "false", "never publish", "success", False),
+            ("workflow_dispatch", "true", "Always publish", "success", True),
+            ("workflow_dispatch", "false", "Always publish", "success", True),
+            ("workflow_dispatch", "true", "only publish after updates", "success", True),
+            ("workflow_dispatch", "false", "only publish after updates", "success", False),
+            ("workflow_dispatch", "true", "only publish after updates", "failure", False),
+            ("workflow_dispatch", "true", "Always publish", "failure", False),
+            ("workflow_dispatch", "true", "Always publish", "skipped", False),
+            ("workflow_dispatch", "true", "Always publish", "cancelled", False),
+            ("schedule", "true", "", "success", True),
+            ("schedule", "false", "", "success", False),
+            ("schedule", "true", "", "failure", False),
+            ("push", "true", "", "success", False),
         ):
             with self.subTest(
                 event=event, changed=changed, publish=publish, result=result
@@ -487,25 +488,24 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
                 context = {
                     "github": SimpleNamespace(event_name=event),
                     "needs": SimpleNamespace(
-                        update=SimpleNamespace(
+                        prepare=SimpleNamespace(
                             outputs=SimpleNamespace(changed=changed)
                         ),
                         build=SimpleNamespace(result=result),
                     ),
                     "inputs": SimpleNamespace(publish=publish),
-                    "true": True,
                 }
                 self.assertEqual(
                     eval(expression, {"__builtins__": {}}, context), expected
                 )
 
-    def test_workflow_update_waits_for_unit_tests_before_using_write_permissions(
+    def test_workflow_prepare_waits_for_unit_tests_before_using_write_permissions(
         self,
     ) -> None:
         workflow = (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
-        update = workflow.split("\n  update:\n", 1)[1].split("\n  build:\n", 1)[0]
-        self.assertIn("    needs: test", update.splitlines())
-        self.assertIn("\n      contents: write\n", update)
+        prepare = workflow.split("\n  prepare:\n", 1)[1].split("\n  build:\n", 1)[0]
+        self.assertIn("    needs: test", prepare.splitlines())
+        self.assertIn("\n      contents: write\n", prepare)
 
     def test_workflow_pushes_updates_to_selected_branch(self) -> None:
         workflow = (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")

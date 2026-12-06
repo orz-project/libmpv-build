@@ -4,15 +4,29 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      mode:
+        description: Run mode
+        type: choice
+        required: true
+        default: build only
+        options:
+          - build only
+          - update only
+          - update&build
+      publish:
+        description: Release publishing policy
+        type: choice
+        required: true
+        default: never publish
+        options:
+          - Always publish
+          - never publish
+          - only publish after updates
       mpv_commit:
         description: Optional mpv commit SHA
         type: string
         required: false
         default: ''
-      publish:
-        description: Publish a GitHub Release
-        type: boolean
-        default: false
   schedule:
     - cron: '30 20 * * *'
 
@@ -31,7 +45,7 @@ jobs:
       - name: Run unit tests
         run: python3 -m unittest discover -s tests -v
 
-  update:
+  prepare:
     needs: test
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
@@ -53,17 +67,23 @@ jobs:
           path: .cache
           key: libmpv-sources-${{ hashFiles('dependencies.json') }}
           restore-keys: libmpv-sources-
-      - name: Resolve upstream tracking snapshot
+      - name: Resolve build metadata and optionally update the snapshot
         id: lock
         env:
+          MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'update&build' }}
           MPV_COMMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.mpv_commit || '' }}
         run: |
           set -euo pipefail
           git config user.name libmpv-build
           git config user.email libmpv-build@users.noreply.github.com
-          args=(update --write --commit --github-output "$GITHUB_OUTPUT")
+          args=(update --github-output "$GITHUB_OUTPUT")
+          if [ "$MODE" != 'build only' ]; then
+            args+=(--write --commit)
+          fi
           if [ -n "$MPV_COMMIT" ]; then
             args+=(--mpv-commit "$MPV_COMMIT")
+          elif [ "$MODE" = 'build only' ]; then
+            args+=(--mpv-commit refs/heads/master)
           fi
           python3 -m libmpv_build "${args[@]}"
       - name: Preserve the dependency snapshot before any build
@@ -73,8 +93,8 @@ jobs:
         run: git push origin "HEAD:$BRANCH"
 
   build:
-    needs: [test, update]
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: [test, prepare]
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'update only')
     runs-on: ubuntu-26.04
     timeout-minutes: 180
     strategy:
@@ -84,7 +104,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.update.outputs.commit }}
+          ref: ${{ needs.prepare.outputs.commit }}
       - uses: actions/cache@v6
         with:
           path: |
@@ -94,7 +114,7 @@ jobs:
           restore-keys: libmpv-${{ matrix.target }}-
       - name: Build and verify target
         env:
-          MPV_COMMIT: ${{ needs.update.outputs.mpv_commit }}
+          MPV_COMMIT: ${{ needs.prepare.outputs.mpv_commit }}
         run: |
           mkdir -p build/logs
           set -o pipefail
@@ -121,15 +141,20 @@ jobs:
           if-no-files-found: warn
 
   release:
-    needs: [update, build]
-    if: needs.build.result == 'success' && ((github.event_name == 'schedule' && needs.update.outputs.changed == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish == true))
+    needs: [prepare, build]
+    if: >-
+      needs.build.result == 'success' &&
+      ((github.event_name == 'schedule' && needs.prepare.outputs.changed == 'true') ||
+       (github.event_name == 'workflow_dispatch' &&
+        (inputs.publish == 'Always publish' ||
+         (inputs.publish == 'only publish after updates' && needs.prepare.outputs.changed == 'true'))))
     runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.update.outputs.commit }}
+          ref: ${{ needs.prepare.outputs.commit }}
           fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
@@ -150,10 +175,10 @@ jobs:
       - name: Assemble release assets
         env:
           GH_TOKEN: ${{ github.token }}
-          SHORT_HASH: ${{ needs.update.outputs.short_hash }}
-          RELEASE_TAG: ${{ needs.update.outputs.release_tag }}
-          MPV_COMMIT: ${{ needs.update.outputs.mpv_commit }}
-          COMMIT: ${{ needs.update.outputs.commit }}
+          SHORT_HASH: ${{ needs.prepare.outputs.short_hash }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          MPV_COMMIT: ${{ needs.prepare.outputs.mpv_commit }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
           set -euo pipefail
           mkdir -p release-files
@@ -173,8 +198,8 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.update.outputs.release_tag }}
-          COMMIT: ${{ needs.update.outputs.commit }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
           set -euo pipefail
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
