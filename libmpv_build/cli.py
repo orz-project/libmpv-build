@@ -244,6 +244,7 @@ def entrypoint() -> int:
         return main()
     except (
         OSError,
+        TypeError,
         ValueError,
         RuntimeError,
         VerificationError,

@@ -656,6 +656,8 @@ def run_linux_smoke(library_path: Path) -> None:
 
 
 def _parse_glibc_version(version_str: str) -> tuple[int, ...]:
+    if version_str == "GLIBC_ABI_DT_RELR":
+        return (2, 36)
     match = re.fullmatch(r"GLIBC_(\d+(?:\.\d+)*)", version_str)
     if not match:
         return (999, 999)

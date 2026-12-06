@@ -37,8 +37,14 @@
                     "-Wl,-O2",
                     "-Wl,-z,relro",
                     "-Wl,-z,now",
+                    "-Wl,-z,pack-relative-relocs",
                     "-Wl,--lto-partitions={jobs}"
-                ]
+                ],
+                "archCflags": {
+                    "x86_64": [
+                        "-fno-plt"
+                    ]
+                }
             },
             "android": {
                 "cflags": [
@@ -55,7 +61,12 @@
                     "-Wl,-z,max-page-size=16384",
                     "-Wl,--pack-dyn-relocs=android+relr",
                     "-Wl,--lto-partitions={jobs}"
-                ]
+                ],
+                "archCflags": {
+                    "x86_64": [
+                        "-fno-plt"
+                    ]
+                }
             },
             "windows": {
                 "cflags": [
@@ -86,8 +97,8 @@
         "libunibreak": "Oz",
         "libxml2": "Oz",
         "fontconfig": "Oz",
-        "shaderc": "Os",
-        "spirv-cross": "Os",
+        "shaderc": "Oz",
+        "spirv-cross": "Oz",
         "uchardet": "Oz",
         "win-iconv": "Oz",
         "libiconv": "Oz",
@@ -245,6 +256,8 @@
             "-DSHADERC_SKIP_COPYRIGHT_CHECK=ON",
             "-DSHADERC_SKIP_INSTALL=OFF",
             "-DSHADERC_ENABLE_WERROR_COMPILE=OFF",
+            "-DDISABLE_EXCEPTIONS=ON",
+            "-DDISABLE_RTTI=ON",
             "-DSHADERC_ENABLE_HLSL=OFF",
             "-DENABLE_HLSL=OFF",
             "-DENABLE_PCH=OFF",

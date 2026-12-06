@@ -49,19 +49,21 @@ class PatchingTests(unittest.TestCase):
 
     def test_ffmpeg_mlp_patch_rejects_changed_anchors_without_partial_writes(self) -> None:
         for includes, labels in ((0, 5), (2, 5), (1, 4), (1, 6)):
-            with self.subTest(includes=includes, labels=labels):
-                with tempfile.TemporaryDirectory() as td:
-                    source = Path(td)
-                    target = source / "libavcodec/x86/mlpdsp_init.c"
-                    target.parent.mkdir(parents=True)
-                    original = (
-                        '#include "libavcodec/mlp.h"\n' * includes
-                        + 'LABEL_MANGLE(label) ":\\n\\t"\n' * labels
-                    )
-                    target.write_text(original, encoding="utf-8")
-                    with self.assertRaises(PatchError):
-                        patch_ffmpeg_mlp_labels(source)
-                    self.assertEqual(target.read_text(encoding="utf-8"), original)
+            with (
+                self.subTest(includes=includes, labels=labels),
+                tempfile.TemporaryDirectory() as td,
+            ):
+                source = Path(td)
+                target = source / "libavcodec/x86/mlpdsp_init.c"
+                target.parent.mkdir(parents=True)
+                original = (
+                    '#include "libavcodec/mlp.h"\n' * includes
+                    + 'LABEL_MANGLE(label) ":\\n\\t"\n' * labels
+                )
+                target.write_text(original, encoding="utf-8")
+                with self.assertRaises(PatchError):
+                    patch_ffmpeg_mlp_labels(source)
+                self.assertEqual(target.read_text(encoding="utf-8"), original)
 
     @unittest.skipUnless(
         sys.platform.startswith("linux")

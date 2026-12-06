@@ -236,7 +236,7 @@ class PackageAndDistTests(unittest.TestCase):
                 json.dumps(
                     {
                         "commit": lock.commit,
-                        "shortCommit": lock.artifact_id,
+                        "artifactId": lock.artifact_id,
                         "target": profile.name,
                         "compiler": "fixture compiler",
                         "jobs": 1,
@@ -301,7 +301,7 @@ class PackageAndDistTests(unittest.TestCase):
                 json.dumps(
                     {
                         "commit": lock.commit,
-                        "shortCommit": lock.artifact_id,
+                        "artifactId": lock.artifact_id,
                         "target": profile.name,
                         "compiler": "fixture compiler",
                         "jobs": 1,
@@ -404,7 +404,7 @@ class PackageAndDistTests(unittest.TestCase):
                 json.dumps(
                     {
                         "commit": master_lock.commit,
-                        "shortCommit": master_lock.artifact_id,
+                        "artifactId": master_lock.artifact_id,
                         "target": profile.name,
                         "compiler": "fixture compiler",
                         "jobs": 1,
@@ -431,7 +431,7 @@ class PackageAndDistTests(unittest.TestCase):
                     dist,
                     lock_override=master_lock,
                 )
-            self.assertEqual(receipt["shortCommit"], "a1b2c3d-r1")
+            self.assertEqual(receipt["artifactId"], "a1b2c3d-r1")
             self.assertEqual(receipt["commit"], "a" * 40)
             self.assertTrue((dist / "libmpv-a1b2c3d-r1-linux-x64.zip").is_file())
             self.assertEqual(

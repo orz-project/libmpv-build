@@ -329,6 +329,7 @@ def _build_wayland(ctx: BuildContext, destdir: Path, stage_prefix: Path) -> None
         shared=True,
         opt=OPTIMIZATION_TIERS["wayland"],
         native=True,
+        lto=False,
     )
     extract_staged_prefix(destdir, ctx.tc.prefix, stage_prefix)
     # Retain wayland-scanner, released headers, and .pc metadata; remove compiled
@@ -781,6 +782,7 @@ RECIPES: dict[str, Recipe] = {
         signature_for=lambda _p, _l: {
             "options": _recipe_list("wayland"),
             "opt": OPTIMIZATION_TIERS["wayland"],
+            "lto": False,
         },
         build=_build_wayland,
     ),
@@ -969,7 +971,6 @@ def dependency_identity(
         "cacheSchemaVersion": 2,
         "toolchain": lock.toolchains[profile.system].raw,
         "compiler": compiler_version,
-        "jobs": jobs,
         "prefix": str(root / "build" / profile.name / "prefix"),
         "target": {
             "name": profile.name,
@@ -986,6 +987,8 @@ def dependency_identity(
         "lockInputs": lock_inputs,
         "upstream": {dep: upstream_ids[dep] for dep in deps},
     }
+    if name == "mpv":
+        payload["jobs"] = jobs
     hasher = hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8"))
     for filename in (
         "builder.py",

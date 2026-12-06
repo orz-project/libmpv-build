@@ -170,14 +170,15 @@ def run_meson(
     opt: str = "Oz",
     hidden_visibility: bool = True,
     native: bool = False,
+    lto: bool = True,
 ) -> None:
     meson_bin = require_executable("meson")
     cross_file = base_dir / "cross.ini"
     native_file = base_dir / "native.ini"
-    c_args = tc.cflags_for(opt, hidden_visibility=hidden_visibility)
+    c_args = tc.cflags_for(opt, hidden_visibility=hidden_visibility, lto=lto)
     cpp_args = [
         flag
-        for flag in tc.cxxflags_for(opt, hidden_visibility=hidden_visibility)
+        for flag in tc.cxxflags_for(opt, hidden_visibility=hidden_visibility, lto=lto)
         if flag != "-static-libstdc++"
     ]
     command: list[str | Path] = [
@@ -196,6 +197,17 @@ def run_meson(
         f"-Dc_args={c_args!r}",
         f"-Dcpp_args={cpp_args!r}",
     ]
+    if not lto:
+        c_link_args = tc.ldflags_for(lto=False) + [f"-L{tc.prefix}/lib"]
+        cpp_link_args = c_link_args + (
+            ["-static-libstdc++"]
+            if tc.profile.system in ("android", "windows")
+            else []
+        )
+        command += [
+            f"-Dc_link_args={c_link_args!r}",
+            f"-Dcpp_link_args={cpp_link_args!r}",
+        ]
     if shared:
         command += ["--default-library=shared", "-Db_lundef=true"]
     command += [f"-D{option}" for option in options]

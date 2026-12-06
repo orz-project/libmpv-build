@@ -47,25 +47,31 @@ class BuilderTests(unittest.TestCase):
             root = Path(td)
             dockerfile = root / "Dockerfile"
             dockerfile.write_text("FROM ubuntu:26.04\n")
+            fixed_identity, fixed_image = container_image_identity(
+                lock, root, now=datetime(2026, 12, 3, 17, 30)
+            )
+            self.assertEqual(fixed_image, "libmpv-build:local-202612031730")
             base_identity, base_image = container_image_identity(lock, root)
-            self.assertEqual(base_image, f"libmpv-build:local-{base_identity[:12]}")
+            self.assertEqual(base_identity, fixed_identity)
+            self.assertRegex(base_image, r"^libmpv-build:local-\d{12}$")
 
             updated = json.loads(json.dumps(lock.raw))
             updated["commit"] = "a" * 40
             path = root / "dependencies.json"
             path.write_text(json.dumps(updated))
             self.assertEqual(
-                container_image_identity(load_lock(path), root),
-                (base_identity, base_image),
+                container_image_identity(load_lock(path), root)[0], base_identity
             )
 
             dockerfile.write_text("FROM ubuntu:26.04\nRUN echo changed\n")
-            self.assertNotEqual(container_image_identity(lock, root)[1], base_image)
+            self.assertNotEqual(
+                container_image_identity(lock, root)[0], base_identity
+            )
             dockerfile.write_text("FROM ubuntu:26.04\n")
             updated["toolchains"]["linux"]["image"] = "ubuntu:26.04@sha256:" + "a" * 64
             path.write_text(json.dumps(updated))
             self.assertNotEqual(
-                container_image_identity(load_lock(path), root)[1], base_image
+                container_image_identity(load_lock(path), root)[0], base_identity
             )
 
     def test_container_image_is_created_only_when_no_matching_inputs_exist(self) -> None:
@@ -75,18 +81,21 @@ class BuilderTests(unittest.TestCase):
             dockerfile = root / "Dockerfile"
             original = "FROM ubuntu:26.04\n"
             dockerfile.write_text(original)
-            images: set[str] = set()
+            images: dict[str, str] = {}
 
             def query(command, **kwargs):
                 self.assertEqual(command[:3], ["docker", "image", "ls"])
-                reference = command[command.index("--filter") + 1]
-                image = reference.removeprefix("reference=")
-                return image if image in images else ""
+                label = command[command.index("--filter") + 1]
+                identity = label.removeprefix("label=org.libmpv-build.identity=")
+                return "\n".join(
+                    image for image, value in images.items() if value == identity
+                )
 
             def build(command, **kwargs):
                 self.assertEqual(command[:2], ["docker", "build"])
-                self.assertNotIn("--label", command)
-                images.add(command[command.index("-t") + 1])
+                image = command[command.index("-t") + 1]
+                label = command[command.index("--label") + 1]
+                images[image] = label.removeprefix("org.libmpv-build.identity=")
 
             updated = json.loads(json.dumps(lock.raw))
             updated["commit"] = "a" * 40
@@ -99,22 +108,26 @@ class BuilderTests(unittest.TestCase):
 
             with (
                 mock.patch("libmpv_build.builder.require_executable"),
+                mock.patch("libmpv_build.builder.datetime") as clock,
                 mock.patch("libmpv_build.builder.capture_cmd", side_effect=query),
                 mock.patch("libmpv_build.builder.run_cmd", side_effect=build) as run,
             ):
-                for candidate, contents, builds in (
-                    (lock, original, 1),
-                    (lock, original, 1),
-                    (source_changed, original, 1),
-                    (lock, original + "RUN echo changed\n", 2),
-                    (base_changed, original, 3),
-                    (lock, original, 3),
+                for minute, candidate, contents, expected_minute, builds in (
+                    (19, lock, original, 19, 1),
+                    (21, lock, original, 19, 1),
+                    (22, source_changed, original, 19, 1),
+                    (23, lock, original + "RUN echo changed\n", 23, 2),
+                    (28, base_changed, original, 28, 3),
+                    (30, lock, original, 19, 3),
                 ):
-                    with self.subTest(contents=contents, builds=builds):
+                    with self.subTest(minute=minute):
+                        clock.now.return_value.astimezone.return_value = datetime(
+                            2026, 12, 3, 17, minute
+                        )
                         dockerfile.write_text(contents)
-                        expected_image = container_image_identity(candidate, root)[1]
                         self.assertEqual(
-                            build_container_image(candidate, root=root), expected_image
+                            build_container_image(candidate, root=root),
+                            f"libmpv-build:local-2026120317{expected_minute:02d}",
                         )
                         self.assertEqual(run.call_count, builds)
                 self.assertEqual(len(images), 3)
@@ -122,6 +135,28 @@ class BuilderTests(unittest.TestCase):
                     f"UBUNTU_IMAGE={base_changed.toolchains['linux'].raw['image']}",
                     run.call_args.args[0],
                 )
+
+    def test_container_image_reuses_latest_timestamp_tag(self) -> None:
+        lock = load_lock()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "Dockerfile").write_text("FROM ubuntu:26.04\n")
+            with (
+                mock.patch("libmpv_build.builder.require_executable"),
+                mock.patch(
+                    "libmpv_build.builder.capture_cmd",
+                    return_value=(
+                        "libmpv-build:local-202612020100\n"
+                        "libmpv-build:local-202612031730\n"
+                    ),
+                ),
+                mock.patch("libmpv_build.builder.run_cmd") as run,
+            ):
+                self.assertEqual(
+                    build_container_image(lock, root=root),
+                    "libmpv-build:local-202612031730",
+                )
+            run.assert_not_called()
 
     def test_container_command_maps_paths_and_preserves_mount_access(self) -> None:
         lock = load_lock()
@@ -259,19 +294,26 @@ class BuilderTests(unittest.TestCase):
             )
             shutil.copy2(Path(__file__).parents[1] / "Dockerfile", root / "Dockerfile")
 
-            def identity(jobs: int = 1) -> str:
+            def identity(name: str = "zlib-ng", jobs: int = 1, upstream: dict[str, str] | None = None) -> str:
                 return dependency_identity(
-                    "zlib-ng",
+                    name,
                     lock=lock,
                     profile=profile,
                     jobs=jobs,
                     compiler_version="clang fixture",
-                    upstream_ids={},
+                    upstream_ids=upstream or {},
                     root=root,
                 )
 
             original = identity()
-            self.assertNotEqual(original, identity(jobs=16))
+            self.assertEqual(original, identity(jobs=16))
+            mpv_upstream = {
+                dep: "stable" for dep in ("zlib-ng", "libass", "libplacebo", "ffmpeg", "uchardet", "nv-codec-headers", "wayland", "wayland-protocols")
+            }
+            self.assertNotEqual(
+                identity("mpv", jobs=1, upstream=mpv_upstream),
+                identity("mpv", jobs=16, upstream=mpv_upstream),
+            )
             for filename in ("process.py", "parallelism.py"):
                 with self.subTest(filename=filename):
                     helper = root / "libmpv_build" / filename
@@ -509,57 +551,67 @@ class BuilderTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "DESTDIR prefix"):
                 extract_staged_prefix(root / "destdir", prefix, root / "stage")
 
-    def test_prefix_rebases_absolute_stage_links_and_never_writes_through_aliases(
-        self,
-    ) -> None:
-        for absolute in (False, True):
-            with self.subTest(absolute=absolute), tempfile.TemporaryDirectory() as td:
-                root = Path(td)
-                first, second, prefix = root / "first", root / "second", root / "prefix"
-                first.mkdir()
-                second.mkdir()
-                original = first / "cache.a"
-                original.write_bytes(b"immutable")
-                (first / "lib.a").symlink_to(original if absolute else Path("cache.a"))
-                assemble_prefix([first], prefix)
-                self.assertFalse((prefix / "lib.a").readlink().is_absolute())
-                (prefix / "lib.a").write_bytes(b"prefix only")
-                self.assertEqual(original.read_bytes(), b"immutable")
-                (second / "lib.a").write_bytes(b"replacement")
-                assemble_prefix([first, second], prefix)
-                self.assertFalse((prefix / "lib.a").is_symlink())
-                self.assertEqual((prefix / "lib.a").read_bytes(), b"replacement")
-                self.assertEqual((prefix / "cache.a").read_bytes(), b"immutable")
-                self.assertEqual(original.read_bytes(), b"immutable")
+    def test_prefix_later_stage_replaces_files_without_changing_stages(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            first, second, prefix = root / "first", root / "second", root / "prefix"
+            for stage in (first, second):
+                (stage / "lib").mkdir(parents=True)
+            original = first / "lib/library.a"
+            replacement = second / "lib/library.a"
+            original.write_bytes(b"original")
+            replacement.write_bytes(b"replacement")
+            assemble_prefix([first, second], prefix)
+            copied = prefix / "lib/library.a"
+            self.assertEqual(copied.read_bytes(), b"replacement")
+            copied.write_bytes(b"prefix write")
+            self.assertEqual(original.read_bytes(), b"original")
+            self.assertEqual(replacement.read_bytes(), b"replacement")
 
-    def test_prefix_rejects_symlink_parents_and_escaping_links_without_replacing_old_tree(
-        self,
-    ) -> None:
-        for case in ("parent", "escape", "stage"):
-            with self.subTest(case=case), tempfile.TemporaryDirectory() as td:
+    def test_prefix_copies_files_with_metadata_and_isolates_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stage, prefix = root / "stage", root / "prefix"
+            stage.mkdir()
+            library, metadata = stage / "lib.a", stage / "library.pc"
+            library.write_bytes(b"immutable library")
+            metadata.write_text("prefix=immutable\n", encoding="utf-8")
+            library.chmod(0o751)
+            metadata.chmod(0o640)
+            for source in (library, metadata):
+                os.utime(source, ns=(1_700_000_000_000_000_000,) * 2)
+            assemble_prefix([stage], prefix)
+            for source in (library, metadata):
+                copied = prefix / source.name
+                self.assertEqual(copied.read_bytes(), source.read_bytes())
+                self.assertEqual(copied.stat().st_mode, source.stat().st_mode)
+                self.assertEqual(copied.stat().st_mtime_ns, source.stat().st_mtime_ns)
+                self.assertNotEqual(copied.stat().st_ino, source.stat().st_ino)
+            (prefix / library.name).write_bytes(b"changed prefix library")
+            (prefix / metadata.name).write_text("prefix=changed\n", encoding="utf-8")
+            self.assertEqual(library.read_bytes(), b"immutable library")
+            self.assertEqual(metadata.read_text(encoding="utf-8"), "prefix=immutable\n")
+
+    def test_prefix_copy_failure_keeps_previous_prefix_and_cleans_staging(self) -> None:
+        for name in ("library.a", "library.pc"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as td:
                 root = Path(td)
-                first, second, prefix = root / "first", root / "second", root / "prefix"
-                first.mkdir()
-                second.mkdir()
+                stage, prefix = root / "stage", root / "prefix"
+                stage.mkdir()
                 prefix.mkdir()
+                (stage / name).write_bytes(b"immutable")
                 (prefix / "old.a").write_bytes(b"previous")
-                (first / "real").mkdir()
-                (first / "real/cache.a").write_bytes(b"immutable")
-                if case == "parent":
-                    (first / "alias").symlink_to("real", target_is_directory=True)
-                    (second / "alias").mkdir()
-                    (second / "alias/cache.a").write_bytes(b"replacement")
-                elif case == "escape":
-                    (first / "alias").symlink_to(prefix / "old.a")
-                else:
-                    (root / "alias").symlink_to(first, target_is_directory=True)
-                    first = root / "alias"
-                with self.assertRaises(ValueError):
-                    assemble_prefix([first, second], prefix)
+                with (
+                    mock.patch(
+                        "libmpv_build.builder.shutil.copy2",
+                        side_effect=OSError("copy failed"),
+                    ),
+                    self.assertRaisesRegex(OSError, "copy failed"),
+                ):
+                    assemble_prefix([stage], prefix)
                 self.assertEqual((prefix / "old.a").read_bytes(), b"previous")
-                self.assertEqual(
-                    (root / "first/real/cache.a").read_bytes(), b"immutable"
-                )
+                self.assertEqual((stage / name).read_bytes(), b"immutable")
+                self.assertFalse(list(root.glob(".prefix-*")))
 
     def test_toolchain_cache_recovers_from_malformed_markers(self) -> None:
         for invalid_marker in ([], {"schemaVersion": 2}):
@@ -747,7 +799,7 @@ class BuilderTests(unittest.TestCase):
                     return_value=overridden,
                 ) as resolver,
                 mock.patch.object(
-                    TargetBuilder, "build", return_value={"shortCommit": "ddddddd-r1"}
+                    TargetBuilder, "build", return_value={"artifactId": "ddddddd-r1"}
                 ) as build_mock,
             ):
                 receipts = build_targets(
@@ -760,7 +812,7 @@ class BuilderTests(unittest.TestCase):
                 lock, root / ".cache", mpv_commit=master_commit
             )
             build_mock.assert_called_once()
-            self.assertEqual(receipts, [{"shortCommit": "ddddddd-r1"}])
+            self.assertEqual(receipts, [{"artifactId": "ddddddd-r1"}])
             self.assertTrue(other_target_zip.is_file())
             self.assertFalse(old_master_zip.exists())
 

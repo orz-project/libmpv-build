@@ -6,10 +6,12 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 from . import ROOT
@@ -130,60 +132,25 @@ def _stage_is_valid(
 
 
 def assemble_prefix(stage_dirs: list[Path], prefix_dir: Path) -> None:
-    """Materialize a clean prefix from immutable dependency stages without sharing mutable .pc files."""
+    """Assemble a prefix with file copies isolated from dependency stages."""
     prefix_dir.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".prefix-", dir=prefix_dir.parent))
     try:
         (staging / "lib").mkdir(parents=True, exist_ok=True)
         (staging / "include").mkdir(parents=True, exist_ok=True)
         for stage in stage_dirs:
-            if stage.is_symlink() or not stage.is_dir():
+            if not stage.is_dir():
                 raise ValueError(f"Dependency stage is missing: {stage}")
-            stage_root = stage.resolve()
             for source_path in sorted(stage.rglob("*")):
                 rel = source_path.relative_to(stage)
                 dest_path = staging / rel
-                for parent in reversed(rel.parents):
-                    parent_path = staging / parent
-                    if parent_path.is_symlink() or (
-                        parent_path.exists() and not parent_path.is_dir()
-                    ):
-                        raise ValueError(
-                            f"Dependency stage conflicts with a non-directory prefix parent: {rel}"
-                        )
-                    parent_path.mkdir(exist_ok=True)
-                if source_path.is_symlink():
-                    link = source_path.readlink()
-                    resolved = source_path.resolve()
-                    if not resolved.is_relative_to(stage_root):
-                        raise ValueError(
-                            f"Dependency stage symlink escapes its root: {source_path}"
-                        )
-                    if link.is_absolute():
-                        link = Path(
-                            os.path.relpath(resolved, source_path.parent.resolve())
-                        )
-                    if dest_path.exists() or dest_path.is_symlink():
-                        if dest_path.is_dir() and not dest_path.is_symlink():
-                            raise ValueError(
-                                f"Dependency stage conflicts with a prefix directory: {rel}"
-                            )
-                        dest_path.unlink()
-                    dest_path.symlink_to(link)
-                elif source_path.is_dir():
-                    if dest_path.is_symlink() or (
-                        dest_path.exists() and not dest_path.is_dir()
-                    ):
-                        raise ValueError(
-                            f"Dependency stage conflicts with a non-directory prefix entry: {rel}"
-                        )
-                    dest_path.mkdir(exist_ok=True)
+                if source_path.is_dir():
+                    dest_path.mkdir(parents=True, exist_ok=True)
                 elif source_path.is_file():
                     if rel.as_posix() == STAGE_COMPLETE:
                         continue
-                    if dest_path.is_symlink():
-                        dest_path.unlink()
-                    elif dest_path.exists() and not dest_path.is_file():
+                    dest_path.parent.mkdir(parents=True, exist_ok=True)
+                    if dest_path.exists() and not dest_path.is_file():
                         raise ValueError(
                             f"Dependency stage conflicts with a prefix directory: {rel}"
                         )
@@ -387,7 +354,7 @@ class TargetBuilder:
         metadata = {
             "commit": self.lock.commit,
             "revision": self.lock.revision,
-            "shortCommit": self.lock.artifact_id,
+            "artifactId": self.lock.artifact_id,
             "target": self.profile.name,
             "identity": dep_ids["mpv"],
             "compiler": tc.compiler_version,
@@ -420,19 +387,19 @@ class TargetBuilder:
 
 
 def container_image_identity(
-    lock: LockFile, root: Path = ROOT
+    lock: LockFile, root: Path = ROOT, *, now: datetime | None = None
 ) -> tuple[str, str]:
     linux = lock.toolchains["linux"].raw
     identity = hashlib.sha256(
         (root / "Dockerfile").read_bytes() + linux["image"].encode("utf-8")
     ).hexdigest()
-    return identity, f"libmpv-build:local-{identity[:12]}"
+    tag = f"local-{(now or datetime.now().astimezone()).strftime('%Y%m%d%H%M')}"
+    return identity, f"libmpv-build:{tag}"
 
 
-def build_container_image(lock: LockFile, *, root: Path = ROOT) -> str:
-    """Reuse or build the local image identified by its Docker inputs."""
-    require_executable("docker")
-    _, image = container_image_identity(lock, root)
+def _find_matching_container_image(
+    identity: str, *, root: Path = ROOT
+) -> str | None:
     try:
         listed = capture_cmd(
             [
@@ -440,7 +407,7 @@ def build_container_image(lock: LockFile, *, root: Path = ROOT) -> str:
                 "image",
                 "ls",
                 "--filter",
-                f"reference={image}",
+                f"label=org.libmpv-build.identity={identity}",
                 "--format",
                 "{{.Repository}}:{{.Tag}}",
             ],
@@ -448,8 +415,24 @@ def build_container_image(lock: LockFile, *, root: Path = ROOT) -> str:
         )
     except subprocess.CalledProcessError as error:
         raise RuntimeError("Could not query local container images") from error
-    if image in listed.splitlines():
-        return image
+    candidates = sorted(
+        (
+            line.strip()
+            for line in listed.splitlines()
+            if re.fullmatch(r"libmpv-build:local-\d{12}", line.strip())
+        ),
+        reverse=True,
+    )
+    return candidates[0] if candidates else None
+
+
+def build_container_image(lock: LockFile, *, root: Path = ROOT) -> str:
+    """Reuse a matching local image or build one with a minute-based tag."""
+    require_executable("docker")
+    identity, image = container_image_identity(lock, root)
+    existing = _find_matching_container_image(identity, root=root)
+    if existing is not None:
+        return existing
     linux = lock.toolchains["linux"].raw
     run_cmd(
         [
@@ -457,6 +440,8 @@ def build_container_image(lock: LockFile, *, root: Path = ROOT) -> str:
             "build",
             "--build-arg",
             f"UBUNTU_IMAGE={linux['image']}",
+            "--label",
+            f"org.libmpv-build.identity={identity}",
             "-t",
             image,
             ".",

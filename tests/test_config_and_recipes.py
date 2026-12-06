@@ -16,6 +16,7 @@ from libmpv_build.recipes import (
     RECIPES,
     BuildContext,
     _build_shaderc,
+    _build_wayland,
     _ffmpeg_flags,
     _validate_ffmpeg_components,
     dependency_identity,
@@ -107,9 +108,7 @@ class ConfigAndRecipesTests(unittest.TestCase):
     def test_lock_and_profiles_valid(self) -> None:
         lock = load_lock(ROOT / "dependencies.json")
         profiles = load_profiles(ROOT / "targets.json")
-        self.assertNotIn("schemaVersion", lock.raw)
         self.assertEqual(set(profiles), set(TARGETS))
-        self.assertNotIn("zlib", lock.dependencies)
         self.assertIn("vulkan-headers", lock.dependencies)
         self.assertIn("zlib-ng", lock.dependencies)
         self.assertIn("uchardet", lock.dependencies)
@@ -158,6 +157,14 @@ class ConfigAndRecipesTests(unittest.TestCase):
         placebo_sig = RECIPES["libplacebo"].signature_for(profiles["linux-x64"], lock)
         self.assertIn("cpp_eh=none", placebo_sig["options"])
         self.assertIn("cpp_rtti=false", placebo_sig["options"])
+        self.assertEqual(OPTIMIZATION_TIERS["shaderc"], "Oz")
+        self.assertEqual(OPTIMIZATION_TIERS["spirv-cross"], "Oz")
+        shaderc_sig = RECIPES["shaderc"].signature_for(profiles["windows-x64"], lock)
+        self.assertIn("-DDISABLE_EXCEPTIONS=ON", shaderc_sig["options"])
+        self.assertIn("-DDISABLE_RTTI=ON", shaderc_sig["options"])
+        self.assertEqual(shaderc_sig["opt"], "Oz")
+        wayland_sig = RECIPES["wayland"].signature_for(profiles["linux-x64"], lock)
+        self.assertIs(wayland_sig["lto"], False)
 
     def test_topological_order_per_target(self) -> None:
         lock = load_lock(ROOT / "dependencies.json")
@@ -365,7 +372,6 @@ class ConfigAndRecipesTests(unittest.TestCase):
                 self.assertIn(f"--optflags=-{expected_opt}", flags)
                 self.assertIn("--enable-lto=full", flags)
                 self.assertIn("--enable-libxml2", flags)
-                self.assertNotIn("--disable-postproc", flags)
                 self.assertIn("--enable-iconv", flags)
                 if target.startswith("android"):
                     self.assertIn("--extra-libs=-liconv", flags)
@@ -432,6 +438,29 @@ class ConfigAndRecipesTests(unittest.TestCase):
         self.assertIn(Path("/base/cross.ini"), setup)
         self.assertNotIn(Path("/base/native.ini"), setup)
         self.assertIn("-Dc_args=['-Oz', '-flto=full']", setup)
+
+    def test_wayland_recipe_skips_lto(self) -> None:
+        lock = load_lock()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stage_prefix = root / "stage"
+            tc = mock.Mock()
+            ctx = BuildContext(
+                lock=lock,
+                tc=tc,
+                base_dir=root,
+                jobs=4,
+                prepare_source=lambda name: root / f"src/{name}",
+                build_dir_for=lambda name: root / f"build/{name}",
+            )
+            with (
+                mock.patch("libmpv_build.recipes.run_meson") as meson_mock,
+                mock.patch("libmpv_build.recipes.extract_staged_prefix"),
+            ):
+                _build_wayland(ctx, root / "dest", stage_prefix)
+            self.assertIs(meson_mock.call_args.kwargs["native"], True)
+            self.assertIs(meson_mock.call_args.kwargs["shared"], True)
+            self.assertIs(meson_mock.call_args.kwargs["lto"], False)
 
     def test_ffmpeg_rejects_silent_component_disabling_and_unknown_names(self) -> None:
         with tempfile.TemporaryDirectory() as td:

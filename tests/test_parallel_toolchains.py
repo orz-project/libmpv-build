@@ -77,6 +77,38 @@ class ParallelToolchainTests(unittest.TestCase):
                     for flag in linker_parallel_flags(tc.profile.system, jobs):
                         self.assertIn(flag, shlex.split(tc.env["LDFLAGS"]))
                     self.assertFalse(any("{jobs}" in flag for flag in tc.ldflags))
+                    if target in ("linux-x64", "android-x86_64"):
+                        self.assertIn("-fno-plt", tc.cflags)
+                        self.assertIn("-fno-plt", tc.cxxflags)
+                    else:
+                        self.assertNotIn("-fno-plt", tc.cflags)
+                        self.assertNotIn("-fno-plt", tc.cxxflags)
+                    self.assertFalse(
+                        any(
+                            flag.startswith("-flto")
+                            for flag in tc.cflags_for("Oz", lto=False)
+                        )
+                    )
+                    self.assertFalse(
+                        any(
+                            flag.startswith("-flto")
+                            for flag in tc.cxxflags_for("Oz", lto=False)
+                        )
+                    )
+                    no_lto_ldflags = tc.ldflags_for(lto=False)
+                    self.assertFalse(
+                        any(
+                            flag.startswith(("-flto", "-Wl,--lto-"))
+                            or "lldlto" in flag
+                            for flag in no_lto_ldflags
+                        )
+                    )
+                    self.assertIn(f"-Wl,--threads={jobs}", no_lto_ldflags)
+                    no_lto_env = tc.env_for("Oz", lto=False)
+                    self.assertNotIn("-flto", no_lto_env["CFLAGS"])
+                    self.assertNotIn("-flto", no_lto_env["CXXFLAGS"])
+                    self.assertNotIn("-flto", no_lto_env["LDFLAGS"])
+                    self.assertNotIn("--lto-", no_lto_env["LDFLAGS"])
 
     def test_invalid_link_budgets_fail_before_toolchain_discovery(self):
         for jobs in (0, -1):

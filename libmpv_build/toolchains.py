@@ -55,18 +55,19 @@ class ToolchainContext:
     jobs: int
 
     def cflags_for(
-        self, opt: str = "Oz", *, hidden_visibility: bool = True
+        self, opt: str = "Oz", *, hidden_visibility: bool = True, lto: bool = True
     ) -> list[str]:
         flags = [
             flag
             for flag in self.cflags
             if not flag.startswith("-O")
             and (hidden_visibility or flag != "-fvisibility=hidden")
+            and (lto or not flag.startswith("-flto"))
         ]
         return [f"-{opt}", *flags]
 
     def cxxflags_for(
-        self, opt: str = "Oz", *, hidden_visibility: bool = True
+        self, opt: str = "Oz", *, hidden_visibility: bool = True, lto: bool = True
     ) -> list[str]:
         flags = [
             flag
@@ -76,19 +77,35 @@ class ToolchainContext:
                 hidden_visibility
                 or flag not in ("-fvisibility=hidden", "-fvisibility-inlines-hidden")
             )
+            and (lto or not flag.startswith("-flto"))
         ]
         return [f"-{opt}", *flags]
 
+    def ldflags_for(self, *, lto: bool = True) -> list[str]:
+        if lto:
+            return list(self.ldflags)
+        return [
+            flag
+            for flag in self.ldflags
+            if not flag.startswith("-flto")
+            and not flag.startswith("-Wl,--lto-")
+            and "lldlto" not in flag
+        ]
+
     def env_for(
-        self, opt: str = "Oz", *, hidden_visibility: bool = True
+        self, opt: str = "Oz", *, hidden_visibility: bool = True, lto: bool = True
     ) -> dict[str, str]:
         env = self.env.copy()
         env["CFLAGS"] = shlex.join(
-            self.cflags_for(opt, hidden_visibility=hidden_visibility)
+            self.cflags_for(opt, hidden_visibility=hidden_visibility, lto=lto)
         )
         env["CXXFLAGS"] = shlex.join(
-            self.cxxflags_for(opt, hidden_visibility=hidden_visibility)
+            self.cxxflags_for(opt, hidden_visibility=hidden_visibility, lto=lto)
         )
+        if not lto:
+            env["LDFLAGS"] = shlex.join(
+                self.ldflags_for(lto=False) + [f"-L{self.prefix}/lib"]
+            )
         return env
 
 
@@ -416,6 +433,7 @@ def prepare_toolchain(
         f"-ffile-prefix-map={ROOT}=.",
         f"-I{prefix}/include",
         *sys_cfg.cflags,
+        *sys_cfg.arch_cflags.get(profile.cpu, ()),
     ]
     ldflags = [
         "-fuse-ld=lld",

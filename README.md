@@ -18,7 +18,7 @@ python3 -m libmpv_build <build|container-image|package|verify|update|release-not
 每个目标输出一个确定性 ZIP：`dist/libmpv-<short_hash>-r<revision>-<target>.zip`（`<short_hash>` 为本次构建的 `mpv` 提交短哈希，`<revision>` 来自 `dependencies.json` 顶层 `revision`），内含单个已 strip 的运行库，并在 `dist/SHA256SUMS` 中记录摘要。
 
 - 第三方库全部静态链接进运行库，仅依赖各平台的系统图形/音频接口；Windows 上 `libass` 使用 DirectWrite（不带 `fontconfig`），`libxml2` 全平台仅启用精简解析供 FFmpeg MPEG-DASH 与 Android/Linux `fontconfig` 使用
-- 分层优化 + Full LTO：`zlib-ng`、`dav1d` 使用 `-O3`，`ffmpeg`、`libass`、`libplacebo`、`mpv` 使用 `-O2`，`freetype`、`harfbuzz`、`shaderc`、`spirv-cross` 使用 `-Os`，其余第三方库使用 `-Oz`，统一启用 Full LTO（`-flto=full` 与 `-Wl,--lto-O2`）、`-fno-math-errno`、`-fvisibility=hidden`（Android FFmpeg 为保留 `av_jni_set_java_vm` 导出除外）、`-fno-semantic-interposition` 与 `--icf=safe`；Linux 启用 Full RELRO（`-Wl,-z,relro,-z,now`），`uchardet`/`libplacebo` 关闭 C++ 异常与 RTTI，`fribidi` 跳过未使用的 CLI 工具，且 x86_64 专属参数（`dav1d` `stack_alignment=16`、`uchardet` `CHECK_SSE2`）仅对 `x86_64` 生效
+- 分层优化 + Full LTO：`zlib-ng`、`dav1d` 使用 `-O3`，`ffmpeg`、`libass`、`libplacebo`、`mpv` 使用 `-O2`，`freetype`、`harfbuzz` 使用 `-Os`，其余第三方库（含 `shaderc`、`spirv-cross`）使用 `-Oz`，统一启用 Full LTO（`-flto=full` 与 `-Wl,--lto-O2`，仅生成主机工具与头文件的 `wayland` 跳过 LTO）、`-fno-math-errno`、`-fvisibility=hidden`（Android FFmpeg 为保留 `av_jni_set_java_vm` 导出除外）、`-fno-semantic-interposition` 与 `--icf=safe`；x86_64 ELF（`linux-x64` 与 `android-x86_64`）启用 `-fno-plt`，Linux 启用 Full RELRO（`-Wl,-z,relro,-z,now`）与 `DT_RELR`（`-Wl,-z,pack-relative-relocs`），`uchardet`/`libplacebo`/`shaderc` 关闭 C++ 异常与 RTTI，`fribidi` 跳过未使用的 CLI 工具，且 x86_64 专属参数（`dav1d` `stack_alignment=16`、`uchardet` `CHECK_SSE2`）仅对 `x86_64` 生效
 - 发布策略由 `build-config.json` 统一控制：通用 `-DNDEBUG` 配合 Meson 的 `debug=false`、`b_ndebug=true` 关闭调试信息、普通开发断言和 mpv TA 内存调试，保留独立的 `mp_assert` 检查。CMake 将所选优化等级传入通用 C/C++ flags，避免 zlib-ng 将显式 `-O3` 降为 `-O2`；配方附加的 C++ 参数在平台初始化参数之后应用，确保 Android 上 `uchardet` 的异常与 RTTI 禁用设置生效，同时保留平台加固参数
 - 保留 stream callback、主流与经典全覆盖的精简 FFmpeg 解码/解复用白名单、ASS 字幕 + `uchardet` 自动编码检测（Windows 用 `win-iconv`，Android 静态合入 GNU `libiconv`）、HLS + MPEG-DASH、`screenshot-raw` 及各平台渲染/音频后端；Linux 启用 `drm` 以编入 VAAPI 的 EGL DMA-BUF 互操作，并通过前缀构建固定版本的 `wayland 1.26.0`（仅保留 `wayland-scanner` 与头文件）和 `wayland-protocols 1.50` 启用完整 Wayland/EGL/dmabuf/VAAPI 支持，直接链接 Ubuntu 26.04 系统 `libwayland-*`（1.24.0）、`libdrm.so.2` 与 `libdisplay-info.so.3`
 - 对外仅导出 `mpv_*` 符号（Android 额外导出 `av_jni_set_java_vm`）
@@ -61,7 +61,7 @@ python3 -m libmpv_build build --target windows-x64
 python3 -m libmpv_build build --target android-x86_64
 ```
 
-宿主上的 `build` 查找并复用与当前 `Dockerfile` 内容和 Linux 基础镜像标识匹配的本地镜像，缺少匹配镜像时自动构建。镜像按这些输入的 SHA-256 前 12 位命名为 `libmpv-build:local-<digest>`，与 SDL 构建仓库使用相同的摘要命名方式。
+宿主上的 `build` 查找并复用与当前 `Dockerfile` 内容和 Linux 基础镜像标识匹配的本地镜像（通过镜像 label 记录输入 SHA-256 摘要）；缺少匹配镜像时自动构建，并按分钟时间戳命名为 `libmpv-build:local-YYYYMMDDHHMM`（复用时保留原标签，不创建新标签）。
 
 也可以提前准备镜像；`container-image` 同样优先复用匹配镜像：
 
@@ -84,13 +84,14 @@ Docker 查询失败会直接报错，不会自动触发镜像构建。
 
 构建自动使用全部可用逻辑 CPU。并行度在构建容器内根据当前进程的 CPU affinity（含 cpuset 限制）及 cgroup v1/v2 CPU 配额计算，取最严格限制；配额不足整数核时向上取整，至少运行一个任务。
 
-该并行度统一用于所有依赖的 Meson/Ninja、CMake、Make 编译与安装（含 FFmpeg 和本机构建工具），并用于 Android NDK、Linux Clang、Windows llvm-mingw 的 LLD 线程数及 Full LTO 代码生成分区数。保留 Full LTO；其整体优化仍有串行阶段，因此不会始终占满全部核心。并行度会记录在构建元数据和缓存标识中，可用 CPU 数变化后重新构建。
+该并行度统一用于所有依赖的 Meson/Ninja、CMake、Make 编译与安装（含 FFmpeg 和本机构建工具），并用于 Android NDK、Linux Clang、Windows llvm-mingw 的 LLD 线程数及 Full LTO 代码生成分区数。保留 Full LTO；其整体优化仍有串行阶段，因此不会始终占满全部核心。并行度仅参与最终 `mpv` 链接阶段缓存标识与构建元数据记录（前置静态库阶段不随核数变化而失效）。
 
 未指定 `--ndk` 时，仅扫描 `$ANDROID_HOME/ndk/*` 的文件夹，将文件夹名按 `.` 拆分为数字版本排序，选择支持 API 28+ 的最高版本，并自动只读挂载到构建容器。本地没有合适 NDK 时，在容器内自动下载配置的工具链压缩包。
 
 ### 增量缓存
 
 - 每个依赖按 DAG 上游身份哈希独立缓存在 `build/<target>/stages/<dep>/<dep_id>`，通过 `DESTDIR` 隔离安装，再干净拼装出 `prefix/`；只修改 `mpv` 或 `ffmpeg` 时，前置库直接复用缓存
+- 拼装前缀时，所有文件统一使用 `shutil.copy2()` 独立拷贝，保留时间戳与权限。前缀内文件及供最终链接前重写的 `.pc` 元数据均与依赖缓存隔离
 - 源码与工具链解包缓存默认使用原子解包后的元数据清单校验（毫秒级），`--verify-cache` 才做全量哈希校验
 
 ### `dist` 清理
@@ -146,13 +147,13 @@ python3 -m libmpv_build release-notes --output release-notes.md
 
 ## CI
 
-`.github/workflows/native.yml`：
+`.github/workflows/build.yml`：
 
 | 触发 | 行为 |
 | --- | --- |
 | `pull_request` | 运行单元测试 |
 | `schedule`（每日 UTC 20:30，北京时间次日 04:30） | 同步上游跟踪分支 `commit`/`date` 快照到 `dependencies.json` 并推送；随后构建四个目标，有更新且构建校验全部通过时发布 `<short_hash>-r<revision>` Release |
-| `workflow_dispatch` | 可选填写 `mpv_commit`（留空则跟踪最新 `master`）与勾选 `publish`；填写 `mpv_commit` 时不更新 `dependencies.json` |
+| `workflow_dispatch` | 可选填写 `mpv_commit`（留空则跟踪最新 `master`）与勾选 `publish`。填写 `mpv_commit` 时不更新 `dependencies.json` |
 
 所有模式都先运行单元测试。勾选 `publish=true` 或定时任务有更新时，以 `<short_hash>-r<revision>` 作为 tag 发布或更新 GitHub Release（上传四平台 ZIP、`SHA256SUMS` 与 `release-notes.md`）。
 

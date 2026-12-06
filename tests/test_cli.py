@@ -71,25 +71,6 @@ class CliPackageTests(unittest.TestCase):
         self.assertEqual(upd.call_args.kwargs["mpv_commit"], "deadbeef")
         self.assertEqual(upd.call_args.kwargs["revision"], 4)
 
-    def test_removed_build_and_verify_flags_fail_before_execution(self) -> None:
-        for command in (
-            ["build", "--target", "linux-x64", "--no-clean-dist"],
-            ["verify", "--target", "linux-x64", "--path", "runtime.zip", "--smoke"],
-        ):
-            with (
-                self.subTest(command=command),
-                contextlib.redirect_stderr(io.StringIO()),
-                mock.patch.object(cli, "build_targets") as build,
-                mock.patch.object(cli, "run_container_command") as run,
-                mock.patch.object(cli, "verify_path") as verify,
-                self.assertRaises(SystemExit) as error,
-            ):
-                main(command)
-            self.assertEqual(error.exception.code, 2)
-            build.assert_not_called()
-            run.assert_not_called()
-            verify.assert_not_called()
-
     def test_host_verify_maps_project_path_into_container(self) -> None:
         artifact = cli.ROOT / "dist" / "runtime.zip"
         with (

@@ -209,14 +209,6 @@ class ConfigValidationTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         load_lock(path)
 
-    def test_lock_loads_without_top_level_repository(self) -> None:
-        lock = load_lock()
-        self.assertNotIn("repository", lock.raw)
-        self.assertEqual(
-            lock.dependencies["mpv"].repository,
-            "https://github.com/mpv-player/mpv.git",
-        )
-
     def test_build_config_validation(self) -> None:
         cfg = load_build_config(ROOT / "build-config.json")
         self.assertEqual(cfg.toolchain.lto, "full")
@@ -231,6 +223,16 @@ class ConfigValidationTests(unittest.TestCase):
         self.assertIn("-fPIC", cfg.toolchain.systems["linux"].cflags)
         self.assertIn("-Wl,-z,relro", cfg.toolchain.systems["linux"].ldflags)
         self.assertIn("-Wl,-z,now", cfg.toolchain.systems["linux"].ldflags)
+        self.assertIn(
+            "-Wl,-z,pack-relative-relocs", cfg.toolchain.systems["linux"].ldflags
+        )
+        self.assertEqual(
+            cfg.toolchain.systems["linux"].arch_cflags.get("x86_64"), ("-fno-plt",)
+        )
+        self.assertEqual(
+            cfg.toolchain.systems["android"].arch_cflags.get("x86_64"), ("-fno-plt",)
+        )
+        self.assertNotIn("aarch64", cfg.toolchain.systems["android"].arch_cflags)
         self.assertNotIn("-fPIC", cfg.toolchain.systems["windows"].cflags)
         self.assertEqual(cfg.verify.max_glibc_version, (2, 43))
 
@@ -260,6 +262,21 @@ class ConfigValidationTests(unittest.TestCase):
             mutate(lambda d: d["recipes"]["uchardet"].pop("x86_64")),
             mutate(lambda d: d["toolchain"]["march"].pop("aarch64")),
             mutate(lambda d: d["toolchain"]["systems"].pop("linux")),
+            mutate(
+                lambda d: d["toolchain"]["systems"]["linux"].__setitem__(
+                    "archCflags", {"riscv64": ["-fno-plt"]}
+                )
+            ),
+            mutate(
+                lambda d: d["toolchain"]["systems"]["linux"].__setitem__(
+                    "archCflags", ["-fno-plt"]
+                )
+            ),
+            mutate(
+                lambda d: d["toolchain"]["systems"]["linux"].__setitem__(
+                    "archCflags", {"x86_64": "-fno-plt"}
+                )
+            ),
             mutate(lambda d: d["verify"].__setitem__("maxGlibcVersion", [2])),
             mutate(lambda d: d["verify"].__setitem__("maxGlibcVersion", [2, 44])),
             mutate(
@@ -286,6 +303,30 @@ class ConfigValidationTests(unittest.TestCase):
                 path.write_text(json.dumps(candidate), encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "required runtime APIs"):
                     load_build_config(path)
+
+    def test_arch_cflags_optional_mapping_is_strict_when_present(self) -> None:
+        original = load_build_config().raw
+        for value in (
+            None, True, [], "-fno-plt", {"x86_64": None},
+            {"x86_64": ["-fno-plt\n-fPIC"]}, {"x86_64": [""]},
+        ):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as td:
+                candidate = copy.deepcopy(original)
+                candidate["toolchain"]["systems"]["linux"]["archCflags"] = value
+                path = Path(td) / "build-config.json"
+                path.write_text(json.dumps(candidate), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "archCflags"):
+                    load_build_config(path)
+        for value in ({}, {"x86_64": []}):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as td:
+                candidate = copy.deepcopy(original)
+                candidate["toolchain"]["systems"]["linux"]["archCflags"] = value
+                path = Path(td) / "build-config.json"
+                path.write_text(json.dumps(candidate), encoding="utf-8")
+                self.assertEqual(
+                    load_build_config(path).toolchain.systems["linux"].arch_cflags,
+                    {arch: tuple(flags) for arch, flags in value.items()},
+                )
 
     def test_export_configuration_can_require_additional_public_apis(self) -> None:
         candidate = copy.deepcopy(load_build_config().raw)

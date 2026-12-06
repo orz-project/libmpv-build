@@ -460,7 +460,7 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
         self.assertEqual(lock["dependencies"]["freetype_dlg"], root_record)
 
     def test_workflow_release_condition_respects_manual_publish_switch(self) -> None:
-        workflow = (ROOT / ".github/workflows/native.yml").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
         release = workflow.split("\n  release:\n", 1)[1]
         expression = next(
             line.strip()[4:]
@@ -502,13 +502,13 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
     def test_workflow_update_waits_for_unit_tests_before_using_write_permissions(
         self,
     ) -> None:
-        workflow = (ROOT / ".github/workflows/native.yml").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
         update = workflow.split("\n  update:\n", 1)[1].split("\n  build:\n", 1)[0]
         self.assertIn("    needs: test", update.splitlines())
         self.assertIn("\n      contents: write\n", update)
 
     def test_workflow_pushes_updates_to_selected_branch(self) -> None:
-        workflow = (ROOT / ".github/workflows/native.yml").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
         self.assertIn("BRANCH: ${{ github.ref_name }}", workflow)
         push_command = next(
             line.strip()[5:]

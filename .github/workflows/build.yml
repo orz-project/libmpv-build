@@ -1,11 +1,11 @@
-name: libmpv runtimes
+name: libmpv build
 
 on:
   pull_request:
   workflow_dispatch:
     inputs:
       mpv_commit:
-        description: Optional mpv commit SHA or ref (leave empty for latest master)
+        description: Optional mpv commit SHA
         type: string
         required: false
         default: ''
@@ -20,15 +20,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: libmpv-maintenance
+  group: libmpv-build-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   test:
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v4
-      - name: Run pure-stdlib unit tests
+      - uses: actions/checkout@v7
+      - name: Run unit tests
         run: python3 -m unittest discover -s tests -v
 
   update:
@@ -44,18 +44,17 @@ jobs:
       short_hash: ${{ steps.lock.outputs.short_hash }}
       release_tag: ${{ steps.lock.outputs.release_tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: true
       - name: Restore source archive cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache
-          key: native-sources-${{ hashFiles('dependencies.json') }}
-          restore-keys: native-sources-
+          key: libmpv-sources-${{ hashFiles('dependencies.json') }}
+          restore-keys: libmpv-sources-
       - name: Resolve upstream tracking snapshot
         id: lock
-        shell: bash
         env:
           MPV_COMMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.mpv_commit || '' }}
         run: |
@@ -83,16 +82,16 @@ jobs:
       matrix:
         target: [android-arm64-v8a, android-x86_64, windows-x64, linux-x64]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.update.outputs.commit }}
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             .cache
             build/${{ matrix.target }}
-          key: native-${{ matrix.target }}-${{ hashFiles('build-config.json', 'dependencies.json', 'libmpv_build/**', 'targets.json', 'Dockerfile', 'patches/**') }}
-          restore-keys: native-${{ matrix.target }}-
+          key: libmpv-${{ matrix.target }}-${{ hashFiles('build-config.json', 'dependencies.json', 'libmpv_build/**', 'targets.json', 'Dockerfile', 'patches/**') }}
+          restore-keys: libmpv-${{ matrix.target }}-
       - name: Build and verify target
         env:
           MPV_COMMIT: ${{ needs.update.outputs.mpv_commit }}
@@ -102,19 +101,19 @@ jobs:
           python3 -m libmpv_build build \
             --target "${{ matrix.target }}" \
             --mpv-commit "$MPV_COMMIT" 2>&1 | tee "build/logs/${{ matrix.target }}.log"
-      - name: Preserve built artifacts
-        uses: actions/upload-artifact@v4
+      - name: Upload built artifacts
+        uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.target }}
+          name: libmpv-${{ matrix.target }}
           path: |
             dist/libmpv-*.zip
             dist/SHA256SUMS
           if-no-files-found: error
-      - name: Preserve logs even when a target fails
+      - name: Upload build logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: logs-${{ matrix.target }}
+          name: libmpv-logs-${{ matrix.target }}
           path: |
             build/logs/**
             build/${{ matrix.target }}/builddirs/**/meson-logs/meson-log.txt
@@ -128,27 +127,27 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.update.outputs.commit }}
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          name: android-arm64-v8a
+          name: libmpv-android-arm64-v8a
           path: artifacts/android-arm64-v8a
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          name: android-x86_64
+          name: libmpv-android-x86_64
           path: artifacts/android-x86_64
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          name: windows-x64
+          name: libmpv-windows-x64
           path: artifacts/windows-x64
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          name: linux-x64
+          name: libmpv-linux-x64
           path: artifacts/linux-x64
-      - name: Assemble release assets and checksums
+      - name: Assemble release assets
         env:
           GH_TOKEN: ${{ github.token }}
           SHORT_HASH: ${{ needs.update.outputs.short_hash }}

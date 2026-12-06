@@ -326,7 +326,7 @@ def package_target(
         artifacts = {archive_path.name: archive_path}
         receipt = {
             "commit": lock.commit,
-            "shortCommit": lock.artifact_id,
+            "artifactId": lock.artifact_id,
             "target": target,
             "library": details,
             "verification": verification,

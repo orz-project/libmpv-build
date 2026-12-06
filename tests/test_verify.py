@@ -489,6 +489,40 @@ class VerifyBinaryTests(unittest.TestCase):
             with self.assertRaises(VerificationError):
                 verify_library_file("linux-x64", so)
 
+    def test_glibc_abi_dt_relr_requires_glibc_236_baseline_and_unknown_tokens_fail(
+        self,
+    ) -> None:
+        exports = tuple(sorted(REQUIRED_MPV_EXPORTS))
+        with tempfile.TemporaryDirectory() as td:
+            so = Path(td) / "libmpv.so.2"
+            _build_synthetic_elf64(
+                so,
+                machine=62,
+                needed=("libc.so.6",),
+                exports=exports,
+                glibc_versions=("GLIBC_2.34", "GLIBC_ABI_DT_RELR"),
+            )
+            rep = verify_library_file("linux-x64", so)
+            self.assertEqual(rep["target"], "linux-x64")
+
+            with (
+                patch("libmpv_build.verify.MAX_GLIBC_VERSION", (2, 35)),
+                self.assertRaisesRegex(VerificationError, "GLIBC_ABI_DT_RELR"),
+            ):
+                verify_library_file("linux-x64", so)
+
+            _build_synthetic_elf64(
+                so,
+                machine=62,
+                needed=("libc.so.6",),
+                exports=exports,
+                glibc_versions=("GLIBC_ABI_UNKNOWN",),
+            )
+            with self.assertRaisesRegex(
+                VerificationError, "GLIBC_ABI_UNKNOWN"
+            ):
+                verify_library_file("linux-x64", so)
+
     def test_windows_pe_dll_allowlist(self) -> None:
         exports = tuple(sorted(REQUIRED_MPV_EXPORTS))
         with tempfile.TemporaryDirectory() as td:

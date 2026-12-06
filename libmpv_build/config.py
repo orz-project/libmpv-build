@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -50,6 +50,7 @@ class SystemFlags:
     cflags: tuple[str, ...]
     cxxflags: tuple[str, ...]
     ldflags: tuple[str, ...]
+    arch_cflags: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -438,17 +439,17 @@ def load_profiles(path: Path | None = None) -> dict[str, TargetProfile]:
                 )
         elif "api" in item:
             raise ValueError(f"Profile {target} must not declare an Android API level")
-        for field in ("libass", "mpv", "ffmpeg"):
-            options = item.get(field)
+        for option_field in ("libass", "mpv", "ffmpeg"):
+            options = item.get(option_field)
             if not isinstance(options, list):
-                raise ValueError(f"Profile {target} {field} options must be a list")  # noqa: TRY004 - Invalid JSON values use ValueError
+                raise ValueError(f"Profile {target} {option_field} options must be a list")  # noqa: TRY004 - Invalid JSON values use ValueError
             for option in options:
-                _text(option, f"Profile {target} {field} option")
-                if field in ("libass", "ffmpeg") and not option.startswith("--"):
+                _text(option, f"Profile {target} {option_field} option")
+                if option_field in ("libass", "ffmpeg") and not option.startswith("--"):
                     raise ValueError(
-                        f"Profile {target} {field} option must begin with --"
+                        f"Profile {target} {option_field} option must begin with --"
                     )
-                if field == "mpv" and not re.fullmatch(r"[A-Za-z0-9_-]+=.+", option):
+                if option_field == "mpv" and not re.fullmatch(r"[A-Za-z0-9_-]+=.+", option):
                     raise ValueError(
                         f"Profile {target} mpv option must be a Meson key=value"
                     )
@@ -511,6 +512,21 @@ def load_build_config(path: Path | None = None) -> BuildConfig:
     systems: dict[str, SystemFlags] = {}
     for sys_name, sys_val in systems_raw.items():
         sys_obj = _object(sys_val, f"Toolchain systems.{sys_name}")
+        arch_cflags_raw = sys_obj.get("archCflags")
+        arch_cflags: dict[str, tuple[str, ...]] = {}
+        if "archCflags" in sys_obj:
+            arch_obj = _object(arch_cflags_raw, f"Toolchain systems.{sys_name}.archCflags")
+            unknown_arches = set(arch_obj) - {"aarch64", "x86_64"}
+            if unknown_arches:
+                raise ValueError(
+                    f"Unsupported archCflags CPU architecture(s) in {sys_name}: {sorted(unknown_arches)}"
+                )
+            for arch_name, arch_flags in arch_obj.items():
+                arch_cflags[arch_name] = _text_tuple(
+                    arch_flags,
+                    f"Toolchain {sys_name} archCflags.{arch_name}",
+                    allow_empty=True,
+                )
         systems[sys_name] = SystemFlags(
             cflags=_text_tuple(
                 sys_obj.get("cflags"), f"Toolchain {sys_name} cflags", allow_empty=True
@@ -523,6 +539,7 @@ def load_build_config(path: Path | None = None) -> BuildConfig:
             ldflags=_text_tuple(
                 sys_obj.get("ldflags"), f"Toolchain {sys_name} ldflags", allow_empty=True
             ),
+            arch_cflags=arch_cflags,
         )
     toolchain_cfg = ToolchainFlagsConfig(
         lto=lto,
