@@ -1,6 +1,6 @@
 {
     "commit": "afd386480c27e8556e9fdef503a9ca82ab754d4f",
-    "revision": 1,
+    "revision": 2,
     "toolchains": {
         "android": {
             "version": "r30",
@@ -193,9 +193,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-841c52561c39",
-            "commit": "841c52561c39df6767e3948efa8e5307efb11f1f",
-            "date": "2026-11-21T11:12:36-08:00"
+            "version": "git-49f9be0be47a",
+            "commit": "49f9be0be47a5fc9e0903a80b1e9b353f2b33f29",
+            "date": "2026-12-08T15:03:41+09:00"
         },
         "libplacebo": {
             "repository": "https://github.com/haasn/libplacebo.git",
@@ -206,9 +206,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-7454763c2367",
-            "commit": "7454763c2367bc177e4ce514e02eaa3d494cb30e",
-            "date": "2026-12-06T22:38:12+09:00"
+            "version": "git-15641865ddb3",
+            "commit": "15641865ddb3efa284edc3e323d46e6e91ac0c94",
+            "date": "2026-12-08T11:07:10+01:00"
         },
         "ffmpeg": {
             "repository": "https://github.com/FFmpeg/FFmpeg.git",
@@ -219,9 +219,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-fb33681dffb0",
-            "commit": "fb33681dffb002e930b2c2d229cd1679799f5708",
-            "date": "2026-12-07T12:54:42Z"
+            "version": "git-2b5f17425f8a",
+            "commit": "2b5f17425f8ab0b5672526491bf1d5a6801d37f0",
+            "date": "2026-12-08T04:20:39Z"
         },
         "mpv": {
             "repository": "https://github.com/mpv-player/mpv.git",
@@ -265,9 +265,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-ca4ece439712",
-            "commit": "ca4ece43971296ea761ab4d80425b2bdc142db71",
-            "date": "2026-12-04T02:02:42Z"
+            "version": "git-73622037ccd8",
+            "commit": "73622037ccd882a139502ab40c5e01e73bf14808",
+            "date": "2026-12-07T09:55:01-06:00"
         },
         "libplacebo_glad": {
             "repository": "https://github.com/Dav1dde/glad",
