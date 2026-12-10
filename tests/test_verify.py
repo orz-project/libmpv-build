@@ -890,7 +890,7 @@ class VerifyBinaryTests(unittest.TestCase):
                 library.mpv_set_option_string.return_value = 0
                 library.mpv_initialize.return_value = 0
                 smoke = compile(script, "<smoke>", "exec", optimize=2)
-                exec(smoke, {})
+                exec(smoke, {})  # noqa: S102 - Execute the generated smoke script.
                 load_library.assert_called_once_with(str(Path("libmpv.so.2").resolve()))
                 library.mpv_set_option_string.assert_has_calls(
                     [call(1, b"config", b"no"), call(1, b"load-scripts", b"no")],
@@ -900,7 +900,7 @@ class VerifyBinaryTests(unittest.TestCase):
                 library.mpv_terminate_destroy.assert_called_once_with(1)
                 library.mpv_client_api_version.return_value = 0
                 with self.assertRaises(RuntimeError):
-                    exec(smoke, {})
+                    exec(smoke, {})  # noqa: S102 - Execute the generated smoke script.
             runner.side_effect = subprocess.TimeoutExpired([], kwargs["timeout"])
             with self.assertRaises(VerificationError):
                 run_linux_smoke(Path("libmpv.so.2"))

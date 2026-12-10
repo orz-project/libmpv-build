@@ -87,6 +87,7 @@ class PatchingTests(unittest.TestCase):
             probe_source.write_text("void probe(void) {}\n", encoding="utf-8")
             probe = subprocess.run(
                 ["clang", *compiler_flags, str(probe_source), "-o", str(probe_library)],
+                check=False,
                 capture_output=True,
                 text=True,
             )
@@ -260,7 +261,7 @@ class PatchingTests(unittest.TestCase):
                 pc.write_text(original, encoding="utf-8")
                 with mock.patch.object(
                     Path, "is_file", autospec=True,
-                    side_effect=lambda path: path == available,
+                    side_effect=lambda path, expected=available: path == expected,
                 ):
                     if available is None:
                         with self.assertRaises(RuntimeError):

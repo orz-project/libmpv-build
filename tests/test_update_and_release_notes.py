@@ -9,7 +9,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from libmpv_build import ROOT
 from libmpv_build.config import load_lock
 from libmpv_build.release_notes import generate_release_notes, resolve_baseline_lock
 from libmpv_build.update import (
