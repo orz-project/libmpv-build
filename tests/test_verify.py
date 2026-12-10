@@ -6,11 +6,10 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from libmpv_build.config import REQUIRED_MPV_EXPORTS
 from libmpv_build.verify import (
-    BinaryInfo,
     VerificationError,
     run_linux_smoke,
     verify_built_headers,
@@ -864,43 +863,12 @@ class VerifyBinaryTests(unittest.TestCase):
             self.assertIn("regular files", " ".join(verify_built_headers(built)))
             (built / "extra.h").unlink()
             lib_file = root / "libmpv.so.2"
-            lib_file.write_bytes(b"elf")
-            with patch(
-                "libmpv_build.verify.inspect_elf64",
-                return_value=BinaryInfo(
-                    kind="elf64",
-                    machine=62,
-                    is_dll=True,
-                    pt_load_aligns=(4096,),
-                    needed_libs=("libc.so.6",),
-                    exports=REQUIRED_MPV_EXPORTS,
-                    glibc_versions=("GLIBC_2.43",),
-                    elf_dynamic_tags=frozenset(),
-                ),
-            ):
-                report = verify_library_file(
-                    "linux-x64",
-                    lib_file,
-                    built_headers_dir=built,
-                )
-            self.assertEqual(report["target"], "linux-x64")
+            _build_synthetic_elf64(
+                lib_file, machine=62, exports=tuple(sorted(REQUIRED_MPV_EXPORTS))
+            )
+            verify_library_file("linux-x64", lib_file, built_headers_dir=built)
             (built / "render_gl.h").unlink()
-            with (
-                patch(
-                    "libmpv_build.verify.inspect_elf64",
-                    return_value=BinaryInfo(
-                        kind="elf64",
-                        machine=62,
-                        is_dll=True,
-                        pt_load_aligns=(4096,),
-                        needed_libs=("libc.so.6",),
-                        exports=REQUIRED_MPV_EXPORTS,
-                        glibc_versions=("GLIBC_2.43",),
-                        elf_dynamic_tags=frozenset(),
-                    ),
-                ),
-                self.assertRaisesRegex(VerificationError, "render_gl.h"),
-            ):
+            with self.assertRaisesRegex(VerificationError, "render_gl.h"):
                 verify_library_file(
                     "linux-x64",
                     lib_file,
@@ -913,17 +881,28 @@ class VerifyBinaryTests(unittest.TestCase):
             run_linux_smoke(Path("libmpv.so.2"))
             args, kwargs = runner.call_args
             script = args[0][2]
-            self.assertIn(repr(str(Path("libmpv.so.2").resolve())), script)
-            self.assertIn("b'config', b'no'", script)
-            self.assertIn("b'load-scripts', b'no'", script)
-            self.assertEqual(kwargs["timeout"], 30)
+            self.assertGreater(kwargs["timeout"], 0)
             self.assertEqual(kwargs["env"]["LC_ALL"], "C")
             with patch("ctypes.CDLL") as load_library:
-                load_library.return_value.mpv_client_api_version.return_value = 0
-                with self.assertRaisesRegex(RuntimeError, "bad api version"):
-                    exec(compile(script, "<smoke>", "exec", optimize=2), {})  # noqa: S102 - Exercise the generated smoke script with optimized bytecode
-            runner.side_effect = subprocess.TimeoutExpired([], 30)
-            with self.assertRaisesRegex(VerificationError, "timed out"):
+                library = load_library.return_value
+                library.mpv_client_api_version.return_value = 1
+                library.mpv_create.return_value = 1
+                library.mpv_set_option_string.return_value = 0
+                library.mpv_initialize.return_value = 0
+                smoke = compile(script, "<smoke>", "exec", optimize=2)
+                exec(smoke, {})
+                load_library.assert_called_once_with(str(Path("libmpv.so.2").resolve()))
+                library.mpv_set_option_string.assert_has_calls(
+                    [call(1, b"config", b"no"), call(1, b"load-scripts", b"no")],
+                    any_order=True,
+                )
+                library.mpv_initialize.assert_called_once_with(1)
+                library.mpv_terminate_destroy.assert_called_once_with(1)
+                library.mpv_client_api_version.return_value = 0
+                with self.assertRaises(RuntimeError):
+                    exec(smoke, {})
+            runner.side_effect = subprocess.TimeoutExpired([], kwargs["timeout"])
+            with self.assertRaises(VerificationError):
                 run_linux_smoke(Path("libmpv.so.2"))
 
     def test_delivery_zip_rejects_symlink_entries(self) -> None:

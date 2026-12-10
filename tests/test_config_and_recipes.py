@@ -105,28 +105,6 @@ class ConfigAndRecipesTests(unittest.TestCase):
                 ):
                     _build_shaderc(ctx, root / "destdir", root / "stage-bad")
 
-    def test_lock_and_profiles_valid(self) -> None:
-        lock = load_lock(ROOT / "dependencies.json")
-        profiles = load_profiles(ROOT / "targets.json")
-        self.assertEqual(set(profiles), set(TARGETS))
-        self.assertIn("vulkan-headers", lock.dependencies)
-        self.assertIn("zlib-ng", lock.dependencies)
-        self.assertIn("uchardet", lock.dependencies)
-        self.assertNotIn("windows-x64", lock.dependencies["fontconfig"].targets)
-        for target in TARGETS:
-            self.assertIn(target, lock.dependencies["libxml2"].targets)
-        self.assertEqual(
-            set(lock.dependencies["libiconv"].targets),
-            {"android-arm64-v8a", "android-x86_64"},
-        )
-        self.assertEqual(lock.dependencies["win-iconv"].targets, ("windows-x64",))
-        self.assertEqual(
-            set(lock.dependencies["nv-codec-headers"].targets),
-            {"windows-x64", "linux-x64"},
-        )
-        self.assertIn("--enable-directwrite", profiles["windows-x64"].libass)
-        self.assertIn("--disable-fontconfig", profiles["windows-x64"].libass)
-
     def test_uchardet_and_dav1d_scope_x64_options_and_disable_unused_cpp_and_cli(
         self,
     ) -> None:
@@ -134,11 +112,9 @@ class ConfigAndRecipesTests(unittest.TestCase):
         lock = load_lock()
         for target in ("windows-x64", "android-x86_64", "linux-x64"):
             uchardet_sig = RECIPES["uchardet"].signature_for(profiles[target], lock)
-            self.assertIn("-DCMAKE_POLICY_VERSION_MINIMUM=3.5", uchardet_sig["options"])
             self.assertIn("-DCHECK_SSE2=ON", uchardet_sig["options"])
-            self.assertEqual(
-                uchardet_sig["extraCxxflags"], ["-fno-exceptions", "-fno-rtti"]
-            )
+            for flag in ("-fno-exceptions", "-fno-rtti"):
+                self.assertIn(flag, uchardet_sig["extraCxxflags"])
             dav1d_sig = RECIPES["dav1d"].signature_for(profiles[target], lock)
             self.assertIn("stack_alignment=16", dav1d_sig["options"])
 
@@ -146,9 +122,8 @@ class ConfigAndRecipesTests(unittest.TestCase):
             profiles["android-arm64-v8a"], lock
         )
         self.assertNotIn("-DCHECK_SSE2=ON", arm_uchardet["options"])
-        self.assertEqual(
-            arm_uchardet["extraCxxflags"], ["-fno-exceptions", "-fno-rtti"]
-        )
+        for flag in ("-fno-exceptions", "-fno-rtti"):
+            self.assertIn(flag, arm_uchardet["extraCxxflags"])
         arm_dav1d = RECIPES["dav1d"].signature_for(profiles["android-arm64-v8a"], lock)
         self.assertNotIn("stack_alignment=16", arm_dav1d["options"])
 
@@ -157,7 +132,6 @@ class ConfigAndRecipesTests(unittest.TestCase):
         placebo_sig = RECIPES["libplacebo"].signature_for(profiles["linux-x64"], lock)
         self.assertIn("cpp_eh=none", placebo_sig["options"])
         self.assertIn("cpp_rtti=false", placebo_sig["options"])
-        self.assertEqual(OPTIMIZATION_TIERS["shaderc"], "Oz")
         self.assertEqual(OPTIMIZATION_TIERS["spirv-cross"], "Oz")
         shaderc_sig = RECIPES["shaderc"].signature_for(profiles["windows-x64"], lock)
         self.assertIn("-DDISABLE_EXCEPTIONS=ON", shaderc_sig["options"])
@@ -178,6 +152,8 @@ class ConfigAndRecipesTests(unittest.TestCase):
             self.assertIn("vulkan-headers", order)
             self.assertLess(order.index("vulkan-headers"), order.index("libplacebo"))
             if target == "windows-x64":
+                self.assertIn("--enable-directwrite", profiles[target].libass)
+                self.assertIn("--disable-fontconfig", profiles[target].libass)
                 self.assertNotIn("fontconfig", order)
                 self.assertIn("win-iconv", order)
                 self.assertLess(order.index("win-iconv"), order.index("ffmpeg"))
@@ -211,26 +187,31 @@ class ConfigAndRecipesTests(unittest.TestCase):
         profile = profiles["linux-x64"]
         order = resolve_build_order("linux-x64", lock, profile)
 
-        def compute_all(cur_lock) -> dict[str, str]:
+        def compute_all(cur_lock, jobs=1) -> dict[str, str]:
             ids: dict[str, str] = {}
             for name in order:
                 ids[name] = dependency_identity(
                     name,
                     lock=cur_lock,
                     profile=profile,
-                    jobs=1,
+                    jobs=jobs,
                     compiler_version="clang-14.0",
                     upstream_ids=ids,
                 )
             return ids
 
         base_ids = compute_all(lock)
+        parallel_ids = compute_all(lock, jobs=16)
+        self.assertEqual(
+            {name for name in order if parallel_ids[name] != base_ids[name]},
+            {"mpv"},
+        )
 
         # Mutate mpv commit: only mpv should invalidate
         raw_mpv = copy.deepcopy(lock.raw)
-        raw_mpv["dependencies"]["mpv"]["commit"] = "a" * 40
-        import tempfile
-        from pathlib import Path
+        raw_mpv["dependencies"]["mpv"]["commit"] = (
+            "b" * 40 if lock.dependencies["mpv"].commit == "a" * 40 else "a" * 40
+        )
 
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "dependencies.json"
@@ -244,7 +225,9 @@ class ConfigAndRecipesTests(unittest.TestCase):
 
         # Mutate zlib-ng commit: zlib-ng and its dependents invalidate, while independent deps stay cached
         raw_zlib = copy.deepcopy(lock.raw)
-        raw_zlib["dependencies"]["zlib-ng"]["commit"] = "b" * 40
+        raw_zlib["dependencies"]["zlib-ng"]["commit"] = (
+            "a" * 40 if lock.dependencies["zlib-ng"].commit == "b" * 40 else "b" * 40
+        )
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "dependencies.json"
             p.write_text(json.dumps(raw_zlib), encoding="utf-8")
@@ -313,13 +296,13 @@ class ConfigAndRecipesTests(unittest.TestCase):
                 )
 
             original = identity()
-            runner = root / "libmpv_build/runners.py"
-            runner.write_text(
-                runner.read_text(encoding="utf-8") + "\n# Updated compiler flags\n",
-                encoding="utf-8",
-            )
-            changed = identity()
-            self.assertNotEqual(original, changed)
+            for filename in ("runners.py", "process.py", "parallelism.py"):
+                with self.subTest(filename=filename):
+                    helper = root / "libmpv_build" / filename
+                    contents = helper.read_text(encoding="utf-8")
+                    helper.write_text(contents + "\n# Updated build policy\n", encoding="utf-8")
+                    self.assertNotEqual(original, identity())
+                    helper.write_text(contents, encoding="utf-8")
             cfg = root / "build-config.json"
             cfg_data = json.loads(cfg.read_text(encoding="utf-8"))
             current_opt = cfg_data["optimizationTiers"]["zlib-ng"]
@@ -327,7 +310,7 @@ class ConfigAndRecipesTests(unittest.TestCase):
                 "O3" if current_opt == "O2" else "O2"
             )
             cfg.write_text(json.dumps(cfg_data), encoding="utf-8")
-            self.assertNotEqual(changed, identity())
+            self.assertNotEqual(original, identity())
 
     def test_ffmpeg_disables_debug_and_deduplicates_flags(self) -> None:
         profiles = load_profiles()

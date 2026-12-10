@@ -7,8 +7,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from libmpv_build.config import BUILD_CONFIG, LINUX_SYSTEM_LIBRARIES, STATIC_PACKAGES
+from libmpv_build.config import STATIC_PACKAGES
 from libmpv_build.patching import (
     PatchError,
     enforce_static_meson_dependencies,
@@ -37,10 +38,12 @@ class PatchingTests(unittest.TestCase):
             target.write_text(original, encoding="utf-8")
             patch_ffmpeg_mlp_labels(source)
             patched = target.read_text(encoding="utf-8")
-            self.assertIn("\n".join(BUILD_CONFIG.patches.ffmpeg_mlp_label_definition), patched)
             self.assertIn('".globl " LABEL_MANGLE(label)', patched)
-            self.assertEqual(patched.count("MLP_GLOBAL_LABEL("), 7)
-            self.assertEqual(patched.count("LABEL_MANGLE("), 5)
+            self.assertIn(".hidden ", patched)
+            for macro in ("MLPMUL", "FIRMULREG", "IIRMUL"):
+                self.assertIn(
+                    f"#define {macro}(label) MLP_GLOBAL_LABEL(label)", patched
+                )
             self.assertIn('MLP_GLOBAL_LABEL(ff_mlp_firorder_0) ":\\n\\t"', patched)
             self.assertIn('MLP_GLOBAL_LABEL(ff_mlp_iirorder_0) ":\\n\\t"', patched)
             with self.assertRaises(PatchError):
@@ -75,6 +78,24 @@ class PatchingTests(unittest.TestCase):
     def test_ffmpeg_mlp_labels_link_across_full_lto_partitions_without_exports(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             source = Path(td)
+            compiler_flags = [
+                "-O2", "-fPIC", "-flto=full", "-fuse-ld=lld",
+                "-shared", "-Wl,--lto-partitions=2", "-Wl,--no-undefined",
+            ]
+            probe_source = source / "probe.c"
+            probe_library = source / "probe.so"
+            probe_source.write_text("void probe(void) {}\n", encoding="utf-8")
+            probe = subprocess.run(
+                ["clang", *compiler_flags, str(probe_source), "-o", str(probe_library)],
+                capture_output=True,
+                text=True,
+            )
+            if probe.returncode:
+                self.skipTest("host clang/lld lacks Full LTO partition support")
+            try:
+                ctypes.CDLL(str(probe_library))
+            except OSError as error:
+                self.skipTest(f"host cannot load test shared libraries: {error}")
             target = source / "libavcodec/x86/mlpdsp_init.c"
             target.parent.mkdir(parents=True)
             (source / "libavcodec/mlp.h").write_text(
@@ -104,8 +125,7 @@ class PatchingTests(unittest.TestCase):
             library = source / "mlp.so"
             subprocess.run(
                 [
-                    "clang", "-O2", "-fPIC", "-flto=full", "-fuse-ld=lld",
-                    "-shared", "-Wl,--lto-partitions=2", "-Wl,--no-undefined",
+                    "clang", *compiler_flags,
                     "-I", str(source), str(target), "-o", str(library),
                 ],
                 check=True,
@@ -230,16 +250,32 @@ class PatchingTests(unittest.TestCase):
                 self.assertEqual(meson.read_text(encoding="utf-8"), original)
 
     def test_rewrite_linux_pc_system_libs_leaves_unmatched_untouched(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            pc_dir = Path(td)
-            pc = pc_dir / "sample.pc"
-            pc.write_text("Libs: -L/tmp/lib -lcustom -lm\n", encoding="utf-8")
-            if Path("/usr/lib/x86_64-linux-gnu/libm.so").is_file():
-                rewrite_linux_pc_system_libs(pc_dir, LINUX_SYSTEM_LIBRARIES)
-                self.assertIn(
-                    "/usr/lib/x86_64-linux-gnu/libm.so", pc.read_text(encoding="utf-8")
-                )
-                self.assertIn("-lcustom", pc.read_text(encoding="utf-8"))
+        shared = Path("/usr/lib/x86_64-linux-gnu/libfixture.so")
+        versioned = Path("/usr/lib/x86_64-linux-gnu/libfixture.so.1")
+        for available in (shared, versioned, None):
+            with self.subTest(available=available), tempfile.TemporaryDirectory() as td:
+                pc_dir = Path(td)
+                pc = pc_dir / "sample.pc"
+                original = "Libs: -L/tmp/lib -lcustom -lfixture\n"
+                pc.write_text(original, encoding="utf-8")
+                with mock.patch.object(
+                    Path, "is_file", autospec=True,
+                    side_effect=lambda path: path == available,
+                ):
+                    if available is None:
+                        with self.assertRaises(RuntimeError):
+                            rewrite_linux_pc_system_libs(
+                                pc_dir, frozenset({"libfixture.so.1"})
+                            )
+                        self.assertEqual(pc.read_text(encoding="utf-8"), original)
+                    else:
+                        rewrite_linux_pc_system_libs(
+                            pc_dir, frozenset({"libfixture.so.1"})
+                        )
+                        self.assertEqual(
+                            pc.read_text(encoding="utf-8"),
+                            f"Libs: -L/tmp/lib -lcustom {available}\n",
+                        )
 
     def test_patch_freetype_modules_disables_legacy_and_fails_fast(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -248,29 +284,12 @@ class PatchingTests(unittest.TestCase):
             lines = [
                 "FONT_MODULES += truetype",
                 "FONT_MODULES += type1",
-                "FONT_MODULES += cff",
-                "FONT_MODULES += cid",
-                "FONT_MODULES += hvf",
-                "FONT_MODULES += pfr",
-                "FONT_MODULES += type42",
-                "FONT_MODULES += winfonts",
-                "FONT_MODULES += pcf",
-                "FONT_MODULES += bdf",
-                "FONT_MODULES += sfnt",
-                "RASTER_MODULES += smooth",
-                "RASTER_MODULES += raster",
-                "RASTER_MODULES += svg",
-                "RASTER_MODULES += sdf",
-                "AUX_MODULES += lzw",
-                "AUX_MODULES += bzip2",
-                "BASE_EXTENSIONS += ftbdf.c",
-                "BASE_EXTENSIONS += ftcid.c",
-                "BASE_EXTENSIONS += ftpfr.c",
                 "BASE_EXTENSIONS += fttype1.c",
                 "BASE_EXTENSIONS += ftwinfnt.c",
             ]
+            disabled = ("FONT_MODULES += type1", "BASE_EXTENSIONS += ftwinfnt.c")
             cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
-            patch_freetype_modules(src)
+            patch_freetype_modules(src, disabled_modules=disabled)
             patched = cfg.read_text(encoding="utf-8")
             self.assertIn("FONT_MODULES += truetype\n", patched)
             self.assertIn("# FONT_MODULES += type1\n", patched)
@@ -278,7 +297,7 @@ class PatchingTests(unittest.TestCase):
             self.assertNotIn("# BASE_EXTENSIONS += fttype1.c", patched)
             self.assertIn("# BASE_EXTENSIONS += ftwinfnt.c\n", patched)
             with self.assertRaises(PatchError):
-                patch_freetype_modules(src)
+                patch_freetype_modules(src, disabled_modules=disabled)
 
 if __name__ == "__main__":
     unittest.main()

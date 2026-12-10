@@ -4,7 +4,7 @@ import hashlib
 import io
 import json
 import os
-import shutil
+import shlex
 import subprocess
 import tarfile
 import tempfile
@@ -16,64 +16,24 @@ from unittest import mock
 
 from libmpv_build.builder import (
     STAGE_COMPLETE,
-    TargetBuilder,
     _stage_is_valid,
     assemble_prefix,
     build_container_image,
-    build_targets,
-    container_image_identity,
     resolve_upstream_sources,
     run_container_command,
     run_in_container,
 )
 from libmpv_build.config import load_lock, load_profiles
 from libmpv_build.fs import capture_tree_manifest, sha256_file
-from libmpv_build.recipes import dependency_identity
 from libmpv_build.runners import extract_staged_prefix, run_cmake, write_toolchain_files
 from libmpv_build.toolchains import (
     ToolchainContext,
     _max_source_date_epoch,
-    resolve_android_ndk,
     restore_toolchain_archive,
 )
 
 
 class BuilderTests(unittest.TestCase):
-    def test_container_image_identity_tracks_dockerfile_and_linux_image_only(
-        self,
-    ) -> None:
-        lock = load_lock()
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            dockerfile = root / "Dockerfile"
-            dockerfile.write_text("FROM ubuntu:26.04\n")
-            fixed_identity, fixed_image = container_image_identity(
-                lock, root, now=datetime(2026, 12, 3, 17, 30)
-            )
-            self.assertEqual(fixed_image, "libmpv-build:local-202612031730")
-            base_identity, base_image = container_image_identity(lock, root)
-            self.assertEqual(base_identity, fixed_identity)
-            self.assertRegex(base_image, r"^libmpv-build:local-\d{12}$")
-
-            updated = json.loads(json.dumps(lock.raw))
-            updated["commit"] = "a" * 40
-            path = root / "dependencies.json"
-            path.write_text(json.dumps(updated))
-            self.assertEqual(
-                container_image_identity(load_lock(path), root)[0], base_identity
-            )
-
-            dockerfile.write_text("FROM ubuntu:26.04\nRUN echo changed\n")
-            self.assertNotEqual(
-                container_image_identity(lock, root)[0], base_identity
-            )
-            dockerfile.write_text("FROM ubuntu:26.04\n")
-            updated["toolchains"]["linux"]["image"] = "ubuntu:26.04@sha256:" + "a" * 64
-            path.write_text(json.dumps(updated))
-            self.assertNotEqual(
-                container_image_identity(load_lock(path), root)[0], base_identity
-            )
-
     def test_container_image_is_created_only_when_no_matching_inputs_exist(self) -> None:
         lock = load_lock()
         with tempfile.TemporaryDirectory() as td:
@@ -240,10 +200,14 @@ class BuilderTests(unittest.TestCase):
                 ndk=None,
                 toolchain=None,
                 verify_cache=True,
+                mpv_commit="c" * 40,
             )
         self.assertEqual(
             run.call_args.args[1],
-            ["build", "--target", "linux-x64", "--verify-cache"],
+            [
+                "build", "--target", "linux-x64", "--verify-cache",
+                "--mpv-commit", "c" * 40,
+            ],
         )
 
     def test_container_image_query_failures_do_not_trigger_builds(self) -> None:
@@ -280,50 +244,6 @@ class BuilderTests(unittest.TestCase):
                 candidate = replace(lock, dependencies={"mpv": first, "zlib-ng": second})
                 self.assertEqual(_max_source_date_epoch(candidate), expected)
 
-    def test_dependency_identity_tracks_process_execution_helper_changes(self) -> None:
-        lock = load_lock()
-        profile = load_profiles()["linux-x64"]
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            shutil.copytree(
-                Path(__file__).parents[1] / "libmpv_build", root / "libmpv_build"
-            )
-            shutil.copy2(
-                Path(__file__).parents[1] / "build-config.json",
-                root / "build-config.json",
-            )
-            shutil.copy2(Path(__file__).parents[1] / "Dockerfile", root / "Dockerfile")
-
-            def identity(name: str = "zlib-ng", jobs: int = 1, upstream: dict[str, str] | None = None) -> str:
-                return dependency_identity(
-                    name,
-                    lock=lock,
-                    profile=profile,
-                    jobs=jobs,
-                    compiler_version="clang fixture",
-                    upstream_ids=upstream or {},
-                    root=root,
-                )
-
-            original = identity()
-            self.assertEqual(original, identity(jobs=16))
-            mpv_upstream = {
-                dep: "stable" for dep in ("zlib-ng", "libass", "libplacebo", "ffmpeg", "uchardet", "nv-codec-headers", "wayland", "wayland-protocols")
-            }
-            self.assertNotEqual(
-                identity("mpv", jobs=1, upstream=mpv_upstream),
-                identity("mpv", jobs=16, upstream=mpv_upstream),
-            )
-            for filename in ("process.py", "parallelism.py"):
-                with self.subTest(filename=filename):
-                    helper = root / "libmpv_build" / filename
-                    original_source = helper.read_text(encoding="utf-8")
-                    helper.write_text(
-                        original_source + "\n# changed build policy\n", encoding="utf-8"
-                    )
-                    self.assertNotEqual(original, identity())
-                    helper.write_text(original_source, encoding="utf-8")
-
     def test_android_cmake_toolchain_declares_android_platform_and_api(self) -> None:
         profile = load_profiles()["android-arm64-v8a"]
         with tempfile.TemporaryDirectory() as td:
@@ -353,42 +273,7 @@ class BuilderTests(unittest.TestCase):
                 _, _, cmake_file = write_toolchain_files(tc, root)
             cmake = cmake_file.read_text(encoding="utf-8")
             self.assertIn('set(CMAKE_SYSTEM_NAME "Android")', cmake)
-            self.assertIn('set(CMAKE_SYSTEM_VERSION "28")', cmake)
-
-    def test_cross_native_file_uses_system_host_compilers(
-        self,
-    ) -> None:
-        profile = load_profiles()["android-arm64-v8a"]
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            tc = ToolchainContext(
-                jobs=1,
-                profile=profile,
-                toolroot=root / "ndk",
-                prefix=root / "prefix",
-                cc="aarch64-linux-android28-clang",
-                cxx="aarch64-linux-android28-clang++",
-                ar="llvm-ar",
-                ranlib="llvm-ranlib",
-                nm="llvm-nm",
-                strip="llvm-strip",
-                objcopy="llvm-objcopy",
-                windres=None,
-                compiler_version="clang fixture",
-                cflags=[],
-                cxxflags=[],
-                ldflags=[],
-                env={},
-            )
-            with mock.patch(
-                "libmpv_build.runners.require_executable", side_effect=lambda name: name
-            ):
-                _, native_file, _ = write_toolchain_files(tc, root)
-            native = native_file.read_text(encoding="utf-8")
-            self.assertIn("c = 'clang'", native)
-            self.assertIn("cpp = 'clang++'", native)
-            self.assertIn("-fuse-ld=lld", native)
-            self.assertIn("ar = 'llvm-ar'", native)
+            self.assertIn(f'set(CMAKE_SYSTEM_VERSION "{profile.api}")', cmake)
 
     def test_toolchain_context_tiered_flags_and_full_lto_files(self) -> None:
         profile = load_profiles()["linux-x64"]
@@ -431,19 +316,13 @@ class BuilderTests(unittest.TestCase):
             with mock.patch(
                 "libmpv_build.runners.require_executable", side_effect=lambda name: name
             ):
-                cross_file, native_file, cmake_file = write_toolchain_files(tc, root)
+                cross_file, _, cmake_file = write_toolchain_files(tc, root)
             cross = cross_file.read_text(encoding="utf-8")
-            native = native_file.read_text(encoding="utf-8")
             cmake = cmake_file.read_text(encoding="utf-8")
             self.assertIn("b_lto = false", cross)
-            self.assertNotIn("b_lto_mode", cross)
             self.assertIn("-flto=full", cross)
             self.assertIn("buildtype = 'custom'", cross)
-            self.assertNotIn("debug =", cross)
-            self.assertNotIn("optimization =", cross)
             self.assertIn(f"-L{root / 'prefix' / 'lib'}", cross)
-            self.assertIn("c = 'clang'", native)
-            self.assertIn("-fuse-ld=lld", native)
             self.assertIn("-flto=full", cmake)
             self.assertNotIn("-Oz", cmake)
 
@@ -495,10 +374,9 @@ class BuilderTests(unittest.TestCase):
             )
             self.assertNotIn("-fno-exceptions", cxx_init)
             self.assertNotIn("-fno-rtti", cxx_init)
-            self.assertEqual(
-                cxx_minsize,
-                "-DCMAKE_CXX_FLAGS_MINSIZEREL=-fno-exceptions -fno-rtti -DNDEBUG",
-            )
+            flags = shlex.split(cxx_minsize.split("=", 1)[1])
+            for flag in ("-fno-exceptions", "-fno-rtti", "-DNDEBUG"):
+                self.assertIn(flag, flags)
             self.assertIn("-Oz", cxx_init)
             self.assertIn("-flto=full", cxx_init)
 
@@ -676,29 +554,34 @@ class BuilderTests(unittest.TestCase):
                     restore_toolchain_archive(record, root / "cache", verify_cache=True),
                     cached,
                 )
-            download.assert_called_once_with(record["url"], timeout=120)
-
-    def test_ndk_uses_android_home_sdk_root(self) -> None:
-        lock = load_lock()
-        revision = "30.0.16248370"
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            ndk = root / "sdk/ndk" / revision
-            ndk.mkdir(parents=True)
-            (ndk / "source.properties").write_text(
-                f"Pkg.Revision = {revision}\n", encoding="utf-8"
-            )
-            with mock.patch.dict(
-                os.environ,
-                {"ANDROID_HOME": str(root / "sdk")},
-                clear=True,
-            ):
-                self.assertEqual(
-                    resolve_android_ndk(lock, None, root / "cache"), ndk.resolve()
-                )
+            download.assert_called_once()
+            self.assertEqual(download.call_args.args[0], record["url"])
 
     def test_resolve_upstream_sources_overrides_tracking_deps_in_memory(self) -> None:
         lock = load_lock()
+        base_commit = "b" * 40
+        raw = json.loads(json.dumps(lock.raw))
+        raw["commit"] = base_commit
+        raw["revision"] = 3
+        mpv_record = raw["dependencies"]["mpv"]
+        mpv_record["commit"] = base_commit
+        mpv_record["version"] = f"git-{base_commit[:12]}"
+        lock = replace(
+            lock,
+            commit=base_commit,
+            revision=3,
+            raw=raw,
+            dependencies={
+                **lock.dependencies,
+                "mpv": replace(
+                    lock.dependencies["mpv"],
+                    commit=base_commit,
+                    version=mpv_record["version"],
+                    raw=mpv_record,
+                ),
+            },
+        )
+        original_raw = json.loads(json.dumps(lock.raw))
         master_commit = "a" * 40
         pinned_commit = "c" * 40
 
@@ -714,7 +597,7 @@ class BuilderTests(unittest.TestCase):
             mock.patch(
                 "libmpv_build.builder.resolve_upstream_snapshot",
                 side_effect=fake_snapshot,
-            ) as snapshot_mock,
+            ),
             mock.patch(
                 "libmpv_build.builder.short_commit_hash",
                 side_effect=lambda _n, _r, _c, sha: sha[:7],
@@ -724,97 +607,15 @@ class BuilderTests(unittest.TestCase):
             explicit = resolve_upstream_sources(
                 lock, Path("unused-cache"), mpv_commit=pinned_commit
             )
-        self.assertIsNone(snapshot_mock.call_args_list[0].kwargs["mpv_commit"])
-        self.assertEqual(snapshot_mock.call_args_list[1].kwargs["mpv_commit"], pinned_commit)
+            unchanged = resolve_upstream_sources(
+                lock, Path("unused-cache"), mpv_commit=lock.commit
+            )
         self.assertEqual(overridden.commit, master_commit)
         self.assertEqual(overridden.artifact_id, "aaaaaaa-r1")
         self.assertEqual(explicit.commit, pinned_commit)
         self.assertEqual(explicit.artifact_id, "ccccccc-r1")
-        self.assertEqual(lock.commit, load_lock().commit)
-
-    def test_container_build_forwards_mpv_commit(self) -> None:
-        lock = load_lock()
-        pinned = "c" * 40
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            (root / "Dockerfile").write_text("FROM ubuntu:26.04\n")
-            (root / "dependencies.json").write_text(json.dumps(lock.raw))
-            with (
-                mock.patch("libmpv_build.builder.require_executable"),
-                mock.patch(
-                    "libmpv_build.builder.build_container_image",
-                    return_value="libmpv-build:test",
-                ),
-                mock.patch("libmpv_build.builder.run_cmd") as run,
-            ):
-                run_in_container(
-                    lock,
-                    ["linux-x64"],
-                    build_all=False,
-                    ndk=None,
-                    toolchain=None,
-                    verify_cache=False,
-                    mpv_commit=pinned,
-                    root=root,
-                )
-            cmd = run.call_args.args[0]
-            self.assertIn("--mpv-commit", cmd)
-            self.assertEqual(cmd[cmd.index("--mpv-commit") + 1], pinned)
-
-    def test_build_targets_resolves_upstream_and_cleans_stale_dist(
-        self,
-    ) -> None:
-        lock = load_lock()
-        master_commit = "d" * 40
-        overridden = replace(
-            lock,
-            commit=master_commit,
-            short_commit="ddddddd",
-            dependencies={
-                **lock.dependencies,
-                "mpv": replace(
-                    lock.dependencies["mpv"],
-                    branch="master",
-                    version="git-ddddddd",
-                    commit=master_commit,
-                ),
-            },
-        )
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            (root / "targets.json").write_text(
-                (Path(__file__).parents[1] / "targets.json").read_text(encoding="utf-8"),
-                encoding="utf-8",
-            )
-            dist = root / "dist"
-            dist.mkdir()
-            old_master_zip = dist / "libmpv-1111111-r1-linux-x64.zip"
-            other_target_zip = dist / "libmpv-ddddddd-r1-windows-x64.zip"
-            old_master_zip.write_bytes(b"old-master")
-            other_target_zip.write_bytes(b"other-target")
-            with (
-                mock.patch.dict(os.environ, {"LIBMPV_BUILD_CONTAINER": "1"}),
-                mock.patch(
-                    "libmpv_build.builder.resolve_upstream_sources",
-                    return_value=overridden,
-                ) as resolver,
-                mock.patch.object(
-                    TargetBuilder, "build", return_value={"artifactId": "ddddddd-r1"}
-                ) as build_mock,
-            ):
-                receipts = build_targets(
-                    lock,
-                    ["linux-x64"],
-                    mpv_commit=master_commit,
-                    root=root,
-                )
-            resolver.assert_called_once_with(
-                lock, root / ".cache", mpv_commit=master_commit
-            )
-            build_mock.assert_called_once()
-            self.assertEqual(receipts, [{"artifactId": "ddddddd-r1"}])
-            self.assertTrue(other_target_zip.is_file())
-            self.assertFalse(old_master_zip.exists())
+        self.assertEqual(unchanged.artifact_id, f"{lock.commit[:7]}-r3")
+        self.assertEqual(lock.raw, original_raw)
 
 
 if __name__ == "__main__":

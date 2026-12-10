@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -14,7 +15,7 @@ from libmpv_build.locks import file_lock
 
 
 class CliPackageTests(unittest.TestCase):
-    def test_build_forwards_all_or_single_target_selection(self) -> None:
+    def test_build_selects_targets_and_accepts_mpv_commit(self) -> None:
         with (
             mock.patch("libmpv_build.cli.platform.system", return_value="Linux"),
             mock.patch("libmpv_build.cli.load_lock"),
@@ -27,37 +28,25 @@ class CliPackageTests(unittest.TestCase):
             )
             self.assertEqual(main(["build", "--target", "linux-x64"]), 0)
             self.assertEqual(build.call_args.args[1], ["linux-x64"])
-
-    def test_container_image_command_builds_the_local_image(self) -> None:
-        with (
-            contextlib.redirect_stdout(io.StringIO()) as output,
-            mock.patch(
-                "libmpv_build.cli.build_container_image", return_value="libmpv-build:test"
-            ),
-            mock.patch("libmpv_build.cli.ROOT", Path("/tmp/libmpv-build-test-root")),
-            mock.patch("libmpv_build.cli.load_lock") as load_lock,
-        ):
-            self.assertEqual(main(["container-image"]), 0)
-        load_lock.assert_called_once()
-        self.assertIn("libmpv-build:test", output.getvalue())
-
-    def test_build_defaults_to_latest_master_and_forwards_mpv_commit(self) -> None:
-        with (
-            contextlib.redirect_stdout(io.StringIO()),
-            mock.patch("libmpv_build.cli.platform.system", return_value="Linux"),
-            mock.patch("libmpv_build.cli.load_lock") as load_lock,
-            mock.patch("libmpv_build.cli.build_targets", return_value=[]) as build,
-        ):
-            self.assertEqual(main(["build", "--target", "linux-x64"]), 0)
             self.assertIsNone(build.call_args.kwargs["mpv_commit"])
-
             pinned = "a" * 40
             self.assertEqual(
                 main(["build", "--target", "linux-x64", "--mpv-commit", pinned]),
                 0,
             )
             self.assertEqual(build.call_args.kwargs["mpv_commit"], pinned)
-        self.assertEqual(load_lock.call_count, 2)
+
+    def test_container_image_command_builds_the_local_image(self) -> None:
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as output,
+            mock.patch.dict(os.environ, {"LIBMPV_BUILD_CONTAINER": ""}),
+            mock.patch(
+                "libmpv_build.cli.build_container_image", return_value="libmpv-build:test"
+            ),
+            mock.patch("libmpv_build.cli.load_lock"),
+        ):
+            self.assertEqual(main(["container-image"]), 0)
+        self.assertIn("libmpv-build:test", output.getvalue())
 
     def test_update_forwards_mpv_commit_and_revision_flags(self) -> None:
         with (
@@ -171,9 +160,7 @@ class CliPackageTests(unittest.TestCase):
             root = Path(td)
             lock_path = root / "dependencies.json"
             lock_path.write_text(
-                (Path(__file__).parents[1] / "dependencies.json").read_text(
-                    encoding="utf-8"
-                ),
+                json.dumps({"commit": "a" * 40, "revision": 3, "dependencies": {}}),
                 encoding="utf-8",
             )
             sums_path = root / "SHA256SUMS"

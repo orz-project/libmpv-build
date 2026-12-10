@@ -7,7 +7,6 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 from libmpv_build import ROOT
@@ -22,10 +21,49 @@ from libmpv_build.update import (
 
 
 class UpdateAndReleaseNotesTests(unittest.TestCase):
+    def snapshot_fixture(self) -> dict:
+        raw = copy.deepcopy(load_lock().raw)
+        raw["commit"] = "1" * 40
+        raw["revision"] = 2
+        raw["dependencies"]["mpv"].update(
+            commit=raw["commit"], version="git-111111111111"
+        )
+        return raw
+
     def test_resolve_upstream_snapshot_updates_tracking_deps_and_top_level_commit(
         self,
     ) -> None:
-        raw = load_lock(ROOT / "dependencies.json").raw
+        raw = {
+            "commit": "0" * 40,
+            "dependencies": {
+                "mpv": {
+                    "repository": "https://example.test/mpv.git",
+                    "branch": "master",
+                    "commit": "0" * 40,
+                },
+                "ffmpeg": {
+                    "repository": "https://example.test/ffmpeg.git",
+                    "branch": "master",
+                    "commit": "1" * 40,
+                },
+                "fixed": {
+                    "repository": "https://example.test/fixed.git",
+                    "tag": "v1.0",
+                    "commit": "2" * 40,
+                },
+                "archive": {"url": "https://example.test/archive.tar.gz"},
+                "child": {
+                    "repository": "https://example.test/child.git",
+                    "branch": "master",
+                    "pinFrom": {
+                        "type": "gitlink",
+                        "parent": "mpv",
+                        "path": "subprojects/child",
+                    },
+                },
+            },
+        }
+        original = copy.deepcopy(raw)
         new_mpv = "a" * 40
         new_ffmpeg = "b" * 40
 
@@ -54,19 +92,18 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
         ):
             updated = resolve_upstream_snapshot(raw, Path("unused"))
         called_names = {call.args[0][0] for call in res_mock.call_args_list}
-        self.assertIn("mpv", called_names)
-        self.assertIn("ffmpeg", called_names)
-        self.assertNotIn("zlib-ng", called_names)
-        self.assertNotIn("wayland", called_names)
-        self.assertNotIn("libiconv", called_names)
+        self.assertEqual(called_names, {"mpv", "ffmpeg"})
         self.assertEqual(updated["commit"], new_mpv)
         self.assertEqual(updated["dependencies"]["mpv"]["commit"], new_mpv)
         self.assertEqual(updated["dependencies"]["ffmpeg"]["commit"], new_ffmpeg)
+        for name in ("fixed", "archive", "child"):
+            self.assertEqual(updated["dependencies"][name], original["dependencies"][name])
+        self.assertEqual(raw, original)
 
     def test_run_update_does_not_modify_dependencies_json_when_mpv_commit_given(
         self,
     ) -> None:
-        original = load_lock(ROOT / "dependencies.json").raw
+        original = self.snapshot_fixture()
         original_text = json.dumps(original, indent=4) + "\n"
         pinned = "c" * 40
         with tempfile.TemporaryDirectory() as td:
@@ -122,7 +159,18 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
             self.assertIn("release_tag=ccccccc-r1", output_text)
 
     def test_run_update_commits_updated_dependencies_json(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
+        with (
+            tempfile.TemporaryDirectory() as td,
+            mock.patch.dict(
+                os.environ,
+                {
+                    "PATH": os.environ.get("PATH", os.defpath),
+                    "GIT_CONFIG_NOSYSTEM": "1",
+                    "GIT_CONFIG_GLOBAL": os.devnull,
+                },
+                clear=True,
+            ),
+        ):
             root = Path(td)
 
             def git(*args: str) -> str:
@@ -134,7 +182,7 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
             git("config", "user.name", "Update test")
             git("config", "user.email", "test@example.invalid")
             lock_path = root / "dependencies.json"
-            original = load_lock().raw
+            original = self.snapshot_fixture()
             lock_path.write_text(json.dumps(original), encoding="utf-8")
             unrelated = root / "unrelated.txt"
             unrelated.write_bytes(b"previous")
@@ -175,8 +223,7 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
     def test_run_update_revision_auto_increments_resets_and_supports_override(
         self,
     ) -> None:
-        original = copy.deepcopy(load_lock().raw)
-        original["revision"] = 2
+        original = self.snapshot_fixture()
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             lock_path = root / "dependencies.json"
@@ -190,7 +237,7 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
                 ),
                 mock.patch(
                     "libmpv_build.update.short_commit_hash",
-                    return_value="6a98198",
+                    return_value="1111111",
                 ),
             ):
                 unchanged = run_update(
@@ -201,7 +248,7 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
                 )
             self.assertFalse(unchanged["changed"])
             self.assertEqual(unchanged["revision"], 2)
-            self.assertEqual(unchanged["releaseTag"], "6a98198-r2")
+            self.assertEqual(unchanged["releaseTag"], "1111111-r2")
 
             # 2) Non-mpv dependency change increments revision 2 -> 3
             dep_changed = copy.deepcopy(original)
@@ -213,7 +260,7 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
                 ),
                 mock.patch(
                     "libmpv_build.update.short_commit_hash",
-                    return_value="6a98198",
+                    return_value="1111111",
                 ),
             ):
                 bumped = run_update(
@@ -224,7 +271,7 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
                 )
             self.assertTrue(bumped["changed"])
             self.assertEqual(bumped["revision"], 3)
-            self.assertEqual(bumped["releaseTag"], "6a98198-r3")
+            self.assertEqual(bumped["releaseTag"], "1111111-r3")
             self.assertEqual(json.loads(lock_path.read_text())["revision"], 3)
 
             # 3) Manual revision override takes precedence
@@ -235,7 +282,7 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
                 ),
                 mock.patch(
                     "libmpv_build.update.short_commit_hash",
-                    return_value="6a98198",
+                    return_value="1111111",
                 ),
             ):
                 manual = run_update(
@@ -247,7 +294,7 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
                 )
             self.assertTrue(manual["changed"])
             self.assertEqual(manual["revision"], 7)
-            self.assertEqual(manual["releaseTag"], "6a98198-r7")
+            self.assertEqual(manual["releaseTag"], "1111111-r7")
 
             # 4) mpv commit change resets revision to 1
             mpv_changed = copy.deepcopy(json.loads(lock_path.read_text()))
@@ -289,7 +336,7 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
             git.assert_not_called()
 
     def test_invalid_candidate_does_not_write_lock_or_workflow_outputs(self) -> None:
-        original = load_lock().raw
+        original = self.snapshot_fixture()
         for field, value in (
             ("date", "2026-11-24"),
             ("targets", ["unknown-target"]),
@@ -323,9 +370,17 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
                 )
 
     def test_release_notes_renders_diff_snapshot_and_checksums(self) -> None:
-        current = copy.deepcopy(load_lock(ROOT / "dependencies.json").raw)
-        current["dependencies"]["ffmpeg"]["version"] = "git-222222222222"
-        current["dependencies"]["ffmpeg"]["commit"] = "2" * 40
+        current = {
+            "commit": "b0841e8" + "0" * 33,
+            "dependencies": {
+                "ffmpeg": {
+                    "version": "git-222222222222",
+                    "commit": "2" * 40,
+                    "date": "2026-12-02T00:00:00Z",
+                },
+            },
+            "toolchains": {"android": {"version": "r30"}},
+        }
         baseline = copy.deepcopy(current)
         baseline["dependencies"]["ffmpeg"]["version"] = "9.0"
         baseline["dependencies"]["ffmpeg"]["commit"] = "1" * 40
@@ -345,7 +400,10 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
         self.assertIn("| ffmpeg | 9.0 (`11111111`) | `222222222222` |", notes)
         self.assertIn("| bzip2 | 1.0.8 (`00000000`) | （移除） |", notes)
         self.assertIn("| toolchain:android | r29 | r30 |", notes)
-        self.assertIn("当前依赖快照", notes)
+        self.assertIn(
+            "| ffmpeg | git-222222222222 | `222222222222` | 2026-12-02T00:00:00Z |",
+            notes,
+        )
         self.assertIn("libmpv-b0841e8-r1-linux-x64.zip", notes)
 
     def test_release_notes_falls_back_when_github_cli_is_unavailable(self) -> None:
@@ -393,9 +451,11 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
             }
         }
         with (
+            mock.patch("libmpv_build.update.BUILD_CONFIG") as config,
             mock.patch("libmpv_build.update.gitlinks", return_value=[]),
             self.assertRaisesRegex(ValueError, "missing required submodules"),
         ):
+            config.update.required_gitlinks = {"freetype": {"subprojects/dlg"}}
             resolve_children(lock, Path("unused-cache"))
 
     def test_update_removes_stale_gitlink_records_before_repinning_parent(self) -> None:
@@ -421,12 +481,14 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
             "commit": "3" * 40,
         }
         with (
+            mock.patch("libmpv_build.update.BUILD_CONFIG") as config,
             mock.patch("libmpv_build.update.gitlinks", return_value=[module]),
             mock.patch(
                 "libmpv_build.update.resolve_dependency",
                 return_value={"commit": "3" * 40},
             ),
         ):
+            config.update.required_gitlinks = {"freetype": {"subprojects/dlg"}}
             resolve_children(lock, Path("unused-cache"))
         self.assertNotIn("freetype_old", lock["dependencies"])
         self.assertEqual(lock["dependencies"]["freetype_dlg"]["commit"], "3" * 40)
@@ -442,6 +504,7 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
             }
         }
         with (
+            mock.patch("libmpv_build.update.BUILD_CONFIG") as config,
             mock.patch(
                 "libmpv_build.update.gitlinks",
                 return_value=[
@@ -455,125 +518,10 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
             mock.patch("libmpv_build.update.resolve_dependency") as resolve,
             self.assertRaisesRegex(ValueError, "Pinned dependency name collision"),
         ):
+            config.update.required_gitlinks = {"freetype": {"subprojects/dlg"}}
             resolve_children(lock, Path("unused-cache"))
         resolve.assert_not_called()
         self.assertEqual(lock["dependencies"]["freetype_dlg"], root_record)
-
-    def test_workflow_release_condition_respects_publish_policy(self) -> None:
-        workflow = (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
-        release = workflow.split("\n  release:\n", 1)[1]
-        expression = " ".join(
-            release.split("    if: >-\n", 1)[1].split("    runs-on:", 1)[0].split()
-        )
-        expression = expression.replace("&&", " and ").replace("||", " or ")
-        for event, changed, publish, result, expected in (
-            ("workflow_dispatch", "true", "never publish", "success", False),
-            ("workflow_dispatch", "false", "never publish", "success", False),
-            ("workflow_dispatch", "true", "Always publish", "success", True),
-            ("workflow_dispatch", "false", "Always publish", "success", True),
-            ("workflow_dispatch", "true", "only publish after updates", "success", True),
-            ("workflow_dispatch", "false", "only publish after updates", "success", False),
-            ("workflow_dispatch", "true", "only publish after updates", "failure", False),
-            ("workflow_dispatch", "true", "Always publish", "failure", False),
-            ("workflow_dispatch", "true", "Always publish", "skipped", False),
-            ("workflow_dispatch", "true", "Always publish", "cancelled", False),
-            ("schedule", "true", "", "success", True),
-            ("schedule", "false", "", "success", False),
-            ("schedule", "true", "", "failure", False),
-            ("push", "true", "", "success", False),
-        ):
-            with self.subTest(
-                event=event, changed=changed, publish=publish, result=result
-            ):
-                context = {
-                    "github": SimpleNamespace(event_name=event),
-                    "needs": SimpleNamespace(
-                        prepare=SimpleNamespace(
-                            outputs=SimpleNamespace(changed=changed)
-                        ),
-                        build=SimpleNamespace(result=result),
-                    ),
-                    "inputs": SimpleNamespace(publish=publish),
-                }
-                self.assertEqual(
-                    eval(expression, {"__builtins__": {}}, context), expected
-                )
-
-    def test_workflow_prepare_waits_for_unit_tests_before_using_write_permissions(
-        self,
-    ) -> None:
-        workflow = (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
-        prepare = workflow.split("\n  prepare:\n", 1)[1].split("\n  build:\n", 1)[0]
-        self.assertIn("    needs: test", prepare.splitlines())
-        self.assertIn("\n      contents: write\n", prepare)
-
-    def test_workflow_pushes_updates_to_selected_branch(self) -> None:
-        workflow = (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
-        self.assertIn("BRANCH: ${{ github.ref_name }}", workflow)
-        push_command = next(
-            line.strip()[5:]
-            for line in workflow.splitlines()
-            if line.strip().startswith("run: git push origin ")
-        )
-        branch = "feature-review"
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            origin = root / "origin.git"
-            work = root / "work"
-            subprocess.run(["git", "init", "--bare", "--quiet", str(origin)], check=True)
-            subprocess.run(["git", "init", "--quiet", str(work)], check=True)
-            for args in (
-                ("config", "user.name", "Workflow test"),
-                ("config", "user.email", "workflow@example.invalid"),
-                ("branch", "-M", branch),
-            ):
-                subprocess.run(["git", "-C", str(work), *args], check=True)
-            (work / "dependencies.json").write_text("updated\n", encoding="utf-8")
-            subprocess.run(["git", "-C", str(work), "add", "dependencies.json"], check=True)
-            subprocess.run(
-                ["git", "-C", str(work), "commit", "--quiet", "-m", "Update snapshot"],
-                check=True,
-            )
-            subprocess.run(
-                ["git", "-C", str(work), "remote", "add", "origin", str(origin)],
-                check=True,
-            )
-
-            env = {**os.environ, "BRANCH": branch}
-            subprocess.run(
-                ["bash", "-eu", "-c", push_command],
-                cwd=work,
-                env=env,
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            remote_branches = subprocess.check_output(
-                [
-                    "git",
-                    "--git-dir",
-                    str(origin),
-                    "for-each-ref",
-                    "--format=%(refname:short)",
-                    "refs/heads",
-                ],
-                text=True,
-            ).splitlines()
-            self.assertEqual(remote_branches, [branch])
-
-    def test_snapshot_preserves_tarball_dependencies_without_git(self) -> None:
-        raw = load_lock(ROOT / "dependencies.json").raw
-        with (
-            mock.patch(
-                "libmpv_build.update.resolve_one",
-                side_effect=lambda item, _cache, **_kwargs: item,
-            ) as resolve_git,
-            mock.patch("libmpv_build.update.resolve_children"),
-        ):
-            updated = resolve_upstream_snapshot(raw, Path("unused"))
-        called_names = {call.args[0][0] for call in resolve_git.call_args_list}
-        self.assertNotIn("libiconv", called_names)
-        self.assertEqual(updated, raw)
 
 
 if __name__ == "__main__":

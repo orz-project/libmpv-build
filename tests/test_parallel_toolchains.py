@@ -63,6 +63,21 @@ class ParallelToolchainTests(unittest.TestCase):
                     self.assertIn("-flto=full", tc.cflags)
                     self.assertIn("-flto=full", tc.cxxflags)
                     self.assertIn("-flto=full", tc.ldflags)
+                    self.assertIn("-Wl,--lto-O2", tc.ldflags)
+                    march = "armv8-a" if tc.profile.cpu == "aarch64" else "x86-64-v2"
+                    for flags in (tc.cflags, tc.cxxflags):
+                        self.assertIn(f"-march={march}", flags)
+                        self.assertIn("-fno-math-errno", flags)
+                        if tc.profile.system in ("linux", "android"):
+                            self.assertIn("-fvisibility=hidden", flags)
+                    if tc.profile.system == "linux":
+                        for flag in (
+                            "-Wl,-z,relro", "-Wl,-z,now", "-Wl,-z,pack-relative-relocs"
+                        ):
+                            self.assertIn(flag, tc.ldflags)
+                    elif tc.profile.system == "android":
+                        self.assertIn("-Wl,-z,max-page-size=16384", tc.ldflags)
+                        self.assertIn("-Wl,--pack-dyn-relocs=android+relr", tc.ldflags)
                     self.assertIn(f"-Wl,--threads={jobs}", tc.ldflags)
                     if tc.profile.system == "windows":
                         self.assertIn(
@@ -74,9 +89,10 @@ class ParallelToolchainTests(unittest.TestCase):
                         self.assertFalse(
                             any("--Xlink" in flag for flag in tc.ldflags)
                         )
-                    for flag in linker_parallel_flags(tc.profile.system, jobs):
-                        self.assertIn(flag, shlex.split(tc.env["LDFLAGS"]))
-                    self.assertFalse(any("{jobs}" in flag for flag in tc.ldflags))
+                    self.assertCountEqual(
+                        shlex.split(tc.env["LDFLAGS"]),
+                        [*tc.ldflags, f"-L{tc.prefix}/lib"],
+                    )
                     if target in ("linux-x64", "android-x86_64"):
                         self.assertIn("-fno-plt", tc.cflags)
                         self.assertIn("-fno-plt", tc.cxxflags)

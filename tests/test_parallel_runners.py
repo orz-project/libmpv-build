@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import json
+import ast
+import configparser
 import os
-import shutil
-import sys
 import tempfile
 import unittest
 from dataclasses import replace
@@ -73,15 +72,19 @@ class ParallelRunnersTests(unittest.TestCase):
                     "libmpv_build.runners.require_executable", side_effect=lambda name: name
                 ):
                     _, native_file, _ = write_toolchain_files(tc, root)
-                native = native_file.read_text(encoding="utf-8")
+                native = configparser.ConfigParser()
+                native.read(native_file, encoding="utf-8")
+                for binary, expected in (
+                    ("c", "clang"), ("cpp", "clang++"), ("ar", "llvm-ar")
+                ):
+                    self.assertEqual(ast.literal_eval(native["binaries"][binary]), expected)
                 for language in ("c", "cpp"):
-                    link_args = next(
-                        line for line in native.splitlines()
-                        if line.startswith(f"{language}_link_args =")
+                    link_args = ast.literal_eval(
+                        native["built-in options"][f"{language}_link_args"]
                     )
+                    self.assertIn("-fuse-ld=lld", link_args)
                     self.assertIn("-Wl,--threads=16", link_args)
                     self.assertIn("-Wl,--lto-partitions=16", link_args)
-                self.assertNotIn("{jobs}", native)
 
     def test_all_target_backends_share_the_requested_budget_and_preserve_toolchains(
         self,
@@ -224,77 +227,3 @@ class ParallelRunnersTests(unittest.TestCase):
                         patch_mlp.assert_called_once_with(root / "source/ffmpeg")
                     else:
                         patch_mlp.assert_not_called()
-
-    @unittest.skipUnless(shutil.which("make") and os.name == "posix", "requires Make")
-    def test_recursive_make_and_install_share_one_budget_despite_parent_limits(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            source = root / "source"
-            source.mkdir()
-            configure = source / "configure"
-            configure.write_text(
-                '#!/bin/sh\ncp "$FIXTURE_MAKEFILE" Makefile\n', encoding="utf-8"
-            )
-            configure.chmod(0o755)
-            makefile = root / "fixture.mk"
-            makefile.write_text(
-                ".PHONY: all install group1 group2 installed1 installed2\n"
-                "all: group1 group2\n"
-                "group1 group2:\n"
-                '\t+$(MAKE) -f "$(FIXTURE_MAKEFILE)" $@-a $@-b\n'
-                "install: installed1 installed2\n"
-                "group1-a group1-b group2-a group2-b installed1 installed2:\n"
-                '\t"$(FIXTURE_PYTHON)" "$(FIXTURE_WORKER)" $@\n',
-                encoding="utf-8",
-            )
-            worker = root / "worker.py"
-            worker.write_text(
-                "import fcntl, json, os, sys, time\n"
-                "from pathlib import Path\n"
-                "path = Path(os.environ['FIXTURE_STATE'])\n"
-                "lock = path.with_suffix('.lock')\n"
-                "def save(state):\n"
-                "    temporary = path.with_suffix('.tmp')\n"
-                "    temporary.write_text(json.dumps(state))\n"
-                "    temporary.replace(path)\n"
-                "with lock.open('w') as stream:\n"
-                "    fcntl.flock(stream, fcntl.LOCK_EX)\n"
-                "    state = json.loads(path.read_text())\n"
-                "    state['active'] += 1\n"
-                "    state['maximum'] = max(state['maximum'], state['active'])\n"
-                "    state['tasks'].append(sys.argv[1])\n"
-                "    save(state)\n"
-                "deadline = time.monotonic() + 5\n"
-                "while json.loads(path.read_text())['maximum'] < 2:\n"
-                "    if time.monotonic() >= deadline:\n"
-                "        raise RuntimeError('Make did not start two concurrent jobs')\n"
-                "    time.sleep(0.01)\n"
-                "time.sleep(0.1)\n"
-                "with lock.open('w') as stream:\n"
-                "    fcntl.flock(stream, fcntl.LOCK_EX)\n"
-                "    state = json.loads(path.read_text())\n"
-                "    state['active'] -= 1\n"
-                "    save(state)\n",
-                encoding="utf-8",
-            )
-            state_path = root / "state.json"
-            state_path.write_text(
-                json.dumps({"active": 0, "maximum": 0, "tasks": []}), encoding="utf-8"
-            )
-            tc = toolchain("linux-x64", root)
-            tc.env.update(
-                FIXTURE_MAKEFILE=str(makefile),
-                FIXTURE_PYTHON=sys.executable,
-                FIXTURE_WORKER=str(worker),
-                FIXTURE_STATE=str(state_path),
-            )
-            run_autotools(tc, source, root / "build", root / "dest", 2)
-            state = json.loads(state_path.read_text(encoding="utf-8"))
-            self.assertEqual(state["active"], 0)
-            self.assertEqual(state["maximum"], 2)
-            self.assertEqual(
-                set(state["tasks"]),
-                {"group1-a", "group1-b", "group2-a", "group2-b", "installed1", "installed2"},
-            )

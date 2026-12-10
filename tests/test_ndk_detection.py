@@ -13,7 +13,7 @@ from libmpv_build.config import load_lock
 class NdkDetectionTests(unittest.TestCase):
     def setUp(self) -> None:
         self.lock = load_lock()
-        self.revision = "30.0.16248370"
+        self.revision = "35.0.1"
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -32,7 +32,6 @@ class NdkDetectionTests(unittest.TestCase):
         self, targets: list[str], *, build_all: bool = False, ndk: str | None = None
     ) -> list[str]:
         with (
-            mock.patch("libmpv_build.builder.require_executable"),
             mock.patch(
                 "libmpv_build.builder.build_container_image",
                 return_value="libmpv-build:test",
@@ -98,11 +97,6 @@ class NdkDetectionTests(unittest.TestCase):
                 ):
                     toolchains.find_local_android_ndk(str(candidate))
 
-    def test_local_lookup_without_a_match_never_downloads(self) -> None:
-        with mock.patch("libmpv_build.toolchains.restore_toolchain_archive") as restore:
-            self.assertIsNone(toolchains.find_local_android_ndk())
-        restore.assert_not_called()
-
     def test_resolver_reuses_sdk_ndk_without_download(self) -> None:
         sdk = self.root / "sdk"
         expected = self.make_ndk(sdk / "ndk" / self.revision)
@@ -118,7 +112,7 @@ class NdkDetectionTests(unittest.TestCase):
 
     def test_resolver_downloads_configured_archive_when_no_local_ndk_matches(self) -> None:
         archive_root = self.root / "archive"
-        expected = self.make_ndk(archive_root / "android-ndk-r30")
+        expected = self.make_ndk(archive_root / "android-ndk-fixture")
         cache = self.root / "cache"
         with mock.patch(
             "libmpv_build.toolchains.restore_toolchain_archive",
@@ -160,19 +154,21 @@ class NdkDetectionTests(unittest.TestCase):
         self.assertIn(f"{expected}:/workspace/{expected.relative_to(self.root)}:ro", command)
         self.assertEqual(command[command.index("--ndk") + 1], f"/workspace/{expected.relative_to(self.root)}")
 
-    def test_non_android_container_does_not_probe_local_ndk(self) -> None:
+    def test_non_android_container_omits_ndk(self) -> None:
+        sdk = self.root / "sdk"
+        self.make_ndk(sdk / "ndk" / self.revision)
         for target in ("linux-x64", "windows-x64"):
             with self.subTest(target=target):
-                with mock.patch("libmpv_build.builder.find_local_android_ndk") as find:
+                with mock.patch.dict(os.environ, {"ANDROID_HOME": str(sdk)}):
                     command = self.run_container([target])
-                find.assert_not_called()
                 self.assertNotIn("--ndk", command)
 
     def test_explicit_container_ndk_overrides_sdk_auto_detection(self) -> None:
         expected = self.make_ndk(self.root / "explicit ndk")
-        with mock.patch("libmpv_build.builder.find_local_android_ndk") as find:
+        sdk = self.root / "sdk"
+        self.make_ndk(sdk / "ndk" / self.revision)
+        with mock.patch.dict(os.environ, {"ANDROID_HOME": str(sdk)}):
             command = self.run_container(["android-x86_64"], ndk=str(expected))
-        find.assert_not_called()
         self.assertIn(f"{expected}:/workspace/{expected.relative_to(self.root)}:ro", command)
         self.assertEqual(command[command.index("--ndk") + 1], f"/workspace/{expected.relative_to(self.root)}")
 

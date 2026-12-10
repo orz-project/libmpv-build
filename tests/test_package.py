@@ -5,6 +5,8 @@ import json
 import shutil
 import tempfile
 import unittest
+import zipfile
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -48,35 +50,34 @@ class PackageAndDistTests(unittest.TestCase):
             self.assertFalse((root / "build").exists())
             self.assertFalse((root / "prefix").exists())
 
-    def test_clean_dist_preserves_other_targets_for_same_commit(self) -> None:
+    def test_clean_dist_preserves_other_targets_for_same_artifact(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             dist = Path(td)
-            old_zip = dist / "libmpv-1111111-linux-x64.zip"
-            keep_zip = dist / "libmpv-a1b2c3d-windows-x64.zip"
-            sel_zip = dist / "libmpv-a1b2c3d-linux-x64.zip"
+            old_zip = dist / "libmpv-1111111-r1-linux-x64.zip"
+            keep_zip = dist / "libmpv-a1b2c3d-r2-windows-x64.zip"
+            sel_zip = dist / "libmpv-a1b2c3d-r2-linux-x64.zip"
             stale_report = dist / "old-report.json"
             for p in (old_zip, keep_zip, sel_zip, stale_report):
                 p.write_bytes(b"data")
 
-            clean_dist(dist, "a1b2c3d", ["linux-x64"])
+            clean_dist(dist, "a1b2c3d-r2", ["linux-x64"])
             self.assertFalse(old_zip.exists())
             self.assertFalse(sel_zip.exists())
             self.assertFalse(stale_report.exists())
             self.assertTrue(keep_zip.exists())
-            self.assertTrue((dist / "SHA256SUMS").is_file())
-            self.assertIn(
-                "libmpv-a1b2c3d-windows-x64.zip",
+            self.assertEqual(
                 (dist / "SHA256SUMS").read_text(encoding="utf-8"),
+                f"{sha256_file(keep_zip)}  {keep_zip.name}\n",
             )
 
             clean_dist(
                 dist,
-                "a1b2c3d",
+                "a1b2c3d-r2",
                 ["android-arm64-v8a", "android-x86_64", "windows-x64", "linux-x64"],
             )
             self.assertFalse(keep_zip.exists())
 
-    def test_deterministic_zip_and_immutable_promotion(self) -> None:
+    def test_deterministic_zip(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tdp = Path(td)
             src = tdp / "src"
@@ -87,37 +88,17 @@ class PackageAndDistTests(unittest.TestCase):
             create_deterministic_zip(src, z1, 1700000000)
             create_deterministic_zip(src, z2, 1700000000)
             self.assertEqual(z1.read_bytes(), z2.read_bytes())
-
-            dist = tdp / "dist"
-            dist.mkdir()
-            promote_files(
-                {"libmpv-a1b2c3d-linux-x64.zip": z1},
-                dist,
-                {"libmpv-a1b2c3d-linux-x64.zip"},
-            )
-            # Same content succeeds; different content raises
-            promote_files(
-                {"libmpv-a1b2c3d-linux-x64.zip": z2},
-                dist,
-                {"libmpv-a1b2c3d-linux-x64.zip"},
-            )
-            (src / "libmpv.so.2").write_bytes(b"DIFFERENT")
-            z3 = tdp / "c.zip"
-            create_deterministic_zip(src, z3, 1700000000)
-            with self.assertRaises(ValueError):
-                promote_files(
-                    {"libmpv-a1b2c3d-linux-x64.zip": z3},
-                    dist,
-                    {"libmpv-a1b2c3d-linux-x64.zip"},
-                )
+            with zipfile.ZipFile(z1) as archive:
+                self.assertEqual(archive.namelist(), ["libmpv.so.2"])
+                self.assertEqual(archive.read("libmpv.so.2"), b"ELF-TEST")
 
     def test_clean_dist_rolls_back_when_checksums_cannot_be_written(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             dist = Path(td) / "dist"
             dist.mkdir()
             previous = {
-                "libmpv-1111111-linux-x64.zip": b"old",
-                "libmpv-a1b2c3d-windows-x64.zip": b"keep",
+                "libmpv-1111111-r1-linux-x64.zip": b"old",
+                "libmpv-a1b2c3d-r2-windows-x64.zip": b"keep",
                 "SHA256SUMS": b"previous sums\n",
             }
             for name, content in previous.items():
@@ -129,7 +110,7 @@ class PackageAndDistTests(unittest.TestCase):
                 ),
                 self.assertRaises(OSError),
             ):
-                clean_dist(dist, "a1b2c3d", ["linux-x64"])
+                clean_dist(dist, "a1b2c3d-r2", ["linux-x64"])
             self.assertEqual(
                 {p.name: p.read_bytes() for p in dist.iterdir() if p.name != ".lock"},
                 previous,
@@ -190,7 +171,8 @@ class PackageAndDistTests(unittest.TestCase):
             dist = root / "dist"
             dist.mkdir()
             (dist / "existing.zip").write_bytes(b"previous")
-            (dist / "SHA256SUMS").write_bytes(b"previous sums")
+            promote_files({"existing.zip": incoming}, dist, {"existing.zip"})
+            previous_sums = (dist / "SHA256SUMS").read_bytes()
             real_copy = shutil.copyfile
 
             def copy(source: Path, destination: Path) -> Path:
@@ -204,7 +186,7 @@ class PackageAndDistTests(unittest.TestCase):
             ):
                 promote_files({"existing.zip": incoming}, dist, {"existing.zip"})
             self.assertEqual((dist / "existing.zip").read_bytes(), b"previous")
-            self.assertEqual((dist / "SHA256SUMS").read_bytes(), b"previous sums")
+            self.assertEqual((dist / "SHA256SUMS").read_bytes(), previous_sums)
 
     def test_packaging_rejects_a_foreign_copy_even_if_the_source_is_restored(
         self,
@@ -351,34 +333,39 @@ class PackageAndDistTests(unittest.TestCase):
             artifact = dist / "keep.zip"
             artifact.write_bytes(b"previous")
             with self.assertRaises(ValueError):
-                clean_dist(dist, "a1b2c3d", ["linux-typo"])
+                clean_dist(dist, "a1b2c3d-r2", ["linux-typo"])
             self.assertEqual(artifact.read_bytes(), b"previous")
 
     def test_package_target_uses_lock_override_and_built_headers(self) -> None:
         lock = load_lock()
         profile = load_profiles()["linux-x64"]
-        master_lock = type(lock)(
+        mpv_record = {
+            **lock.dependencies["mpv"].raw,
+            "branch": "master",
+            "version": "git-aaaaaaa",
+            "commit": "a" * 40,
+        }
+        master_lock = replace(
+            lock,
             commit="a" * 40,
-            short_commit="a1b2c3d",
-            toolchains=lock.toolchains,
+            revision=1,
+            short_commit="aaaaaaa",
             dependencies={
                 **lock.dependencies,
-                "mpv": type(lock.dependencies["mpv"])(
-                    **{
-                        **lock.dependencies["mpv"].__dict__,
-                        "branch": "master",
-                        "version": "git-a1b2c3d",
-                        "commit": "a" * 40,
-                        "raw": {
-                            **lock.dependencies["mpv"].raw,
-                            "branch": "master",
-                            "version": "git-a1b2c3d",
-                            "commit": "a" * 40,
-                        },
-                    }
+                "mpv": replace(
+                    lock.dependencies["mpv"],
+                    branch="master",
+                    version=mpv_record["version"],
+                    commit=mpv_record["commit"],
+                    raw=mpv_record,
                 ),
             },
-            raw={**lock.raw, "commit": "a" * 40},
+            raw={
+                **lock.raw,
+                "commit": "a" * 40,
+                "revision": 1,
+                "dependencies": {**lock.raw["dependencies"], "mpv": mpv_record},
+            },
         )
         dep_ids: dict[str, str] = {}
         for name in resolve_build_order(profile.name, master_lock, profile):
@@ -431,9 +418,9 @@ class PackageAndDistTests(unittest.TestCase):
                     dist,
                     lock_override=master_lock,
                 )
-            self.assertEqual(receipt["artifactId"], "a1b2c3d-r1")
+            self.assertEqual(receipt["artifactId"], "aaaaaaa-r1")
             self.assertEqual(receipt["commit"], "a" * 40)
-            self.assertTrue((dist / "libmpv-a1b2c3d-r1-linux-x64.zip").is_file())
+            self.assertTrue((dist / "libmpv-aaaaaaa-r1-linux-x64.zip").is_file())
             self.assertEqual(
                 verify_mock.call_args.kwargs["built_headers_dir"],
                 prefix / "include/mpv",

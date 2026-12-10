@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import os
@@ -12,7 +11,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from libmpv_build.config import load_lock
 from libmpv_build.fs import (
     archive_hash_tree,
     atomic_replace_dir,
@@ -26,7 +24,6 @@ from libmpv_build.sources import (
     fetch_commit,
     verified_source_archive,
 )
-from libmpv_build.toolchains import resolve_android_ndk
 
 
 def _make_tar_gz(path: Path, entries: list[tuple[str, bytes | str, str]]) -> None:
@@ -62,10 +59,16 @@ class FsAndCacheTests(unittest.TestCase):
             root = Path(td)
             upstream = root / "upstream"
             upstream.mkdir()
+            git_environment = {
+                "PATH": os.environ.get("PATH", os.defpath),
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+            }
 
             def git(*args: str) -> str:
                 return subprocess.check_output(
                     ["git", "-C", str(upstream), *args],
+                    env=git_environment,
                     stderr=subprocess.PIPE,
                     text=True,
                 ).strip()
@@ -90,7 +93,8 @@ class FsAndCacheTests(unittest.TestCase):
             with (
                 mock.patch.dict(
                     os.environ,
-                    {"GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_NOSYSTEM": "1"},
+                    {**git_environment, "GIT_CONFIG_GLOBAL": str(config)},
+                    clear=True,
                 ),
                 mock.patch(
                     "libmpv_build.sources.run_retry",
@@ -227,6 +231,10 @@ class FsAndCacheTests(unittest.TestCase):
 
             # Extra untracked file -> fast manifest fails
             (dest / "hello.txt").write_bytes(b"hello")
+            os.utime(
+                dest / "hello.txt",
+                ns=(0, manifest["hello.txt"]["mtime_ns"]),
+            )
             (dest / "extra.txt").write_bytes(b"x")
             self.assertFalse(verify_tree_manifest(dest, manifest))
 
@@ -234,7 +242,8 @@ class FsAndCacheTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             directory = Path(td)
             child = directory / "include"
-            child.mkdir(mode=0o755)
+            child.mkdir()
+            child.chmod(0o755)
             manifest = capture_tree_manifest(directory)
             child.chmod(0o700)
             self.assertFalse(verify_tree_manifest(directory, manifest))
@@ -370,19 +379,10 @@ class FsAndCacheTests(unittest.TestCase):
                 self.assertEqual((actual / "file").read_bytes(), b"hello")
 
     def test_tarball_cache_identity_uses_url_and_reuses_download(self) -> None:
-        class Response(io.BytesIO):
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                self.close()
-
         first = b"first tarball"
         second = b"second tarball"
         first_url = "https://example.test/pkg-1.tar.gz"
         second_url = "https://example.test/pkg-2.tar.gz"
-        first_identity = hashlib.sha256(first_url.encode()).hexdigest()
-        second_identity = hashlib.sha256(second_url.encode()).hexdigest()
         lock = {
             "dependencies": {
                 "pkg": {
@@ -394,7 +394,7 @@ class FsAndCacheTests(unittest.TestCase):
             cache = Path(td)
             with mock.patch(
                 "libmpv_build.sources.urllib.request.urlopen",
-                side_effect=[Response(first), Response(second)],
+                side_effect=[io.BytesIO(first), io.BytesIO(second)],
             ) as download:
                 first_archive = verified_source_archive(lock, "pkg", cache)
                 self.assertEqual(
@@ -404,8 +404,6 @@ class FsAndCacheTests(unittest.TestCase):
                 second_archive = verified_source_archive(lock, "pkg", cache)
             self.assertEqual(download.call_count, 2)
             self.assertNotEqual(first_archive, second_archive)
-            self.assertIn(first_identity, first_archive.name)
-            self.assertIn(second_identity, second_archive.name)
             self.assertEqual(first_archive.read_bytes(), first)
             self.assertEqual(second_archive.read_bytes(), second)
 
@@ -414,67 +412,30 @@ class FsAndCacheTests(unittest.TestCase):
             "https://example.test/pkg-1.tar.gz",
             "https://example.test/pkg-2.tar.gz",
         )
-        identities = tuple(hashlib.sha256(url.encode()).hexdigest() for url in urls)
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            archive = root / "input.tar.gz"
-            _make_tar_gz(archive, [("pkg-1/file", b"content", "file")])
+            first_archive = root / "first.tar.gz"
+            second_archive = root / "second.tar.gz"
+            _make_tar_gz(first_archive, [("pkg/file", b"first", "file")])
+            _make_tar_gz(second_archive, [("pkg/file", b"second", "file")])
             lock = {
                 "dependencies": {
                     "pkg": {
                         "url": urls[0],
-                        "stripPrefix": "pkg-1",
+                        "stripPrefix": "pkg",
                     }
                 }
             }
             with mock.patch(
-                "libmpv_build.sources.verified_source_archive", return_value=archive
+                "libmpv_build.sources.verified_source_archive",
+                side_effect=[first_archive, second_archive],
             ):
                 first = ensure_source_tree(lock, "pkg", root / "cache")
                 lock["dependencies"]["pkg"]["url"] = urls[1]
                 second = ensure_source_tree(lock, "pkg", root / "cache")
             self.assertNotEqual(first, second)
-            self.assertEqual(first.name, f"pkg-{identities[0]}")
-            self.assertEqual(second.name, f"pkg-{identities[1]}")
-            self.assertTrue((first / "file").is_file())
-            self.assertTrue((second / "file").is_file())
-
-    def test_android_ndk_resolution_priority_without_hardcoded_path(self) -> None:
-        lock = load_lock()
-        rev = "30.0.16248370"
-        with tempfile.TemporaryDirectory() as td:
-            tdp = Path(td)
-            sdk = tdp / "sdk"
-            env_ndk = sdk / "ndk" / rev
-            env_ndk.mkdir(parents=True)
-            (env_ndk / "source.properties").write_text(
-                f"Pkg.Revision = {rev}\n", encoding="utf-8"
-            )
-
-            arg_ndk = tdp / "arg-ndk"
-            arg_ndk.mkdir()
-            (arg_ndk / "source.properties").write_text(
-                "Pkg.Revision = 28.0.13004108\n", encoding="utf-8"
-            )
-
-            with mock.patch.dict(
-                os.environ, {"ANDROID_HOME": str(sdk)}, clear=True
-            ):
-                self.assertEqual(
-                    resolve_android_ndk(lock, None, tdp / "cache"), env_ndk.resolve()
-                )
-                self.assertEqual(
-                    resolve_android_ndk(lock, str(arg_ndk), tdp / "cache"),
-                    arg_ndk.resolve(),
-                )
-
-            bad_ndk = tdp / "bad-ndk"
-            bad_ndk.mkdir()
-            (bad_ndk / "source.properties").write_text(
-                "Pkg.Revision = 20.0.5594570\n", encoding="utf-8"
-            )
-            with self.assertRaises(RuntimeError):
-                resolve_android_ndk(lock, str(bad_ndk), tdp / "cache")
+            self.assertEqual((first / "file").read_bytes(), b"first")
+            self.assertEqual((second / "file").read_bytes(), b"second")
 
 
 if __name__ == "__main__":

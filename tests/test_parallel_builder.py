@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -13,6 +14,7 @@ from libmpv_build.config import TARGETS, load_lock, load_profiles
 class ParallelBuilderTests(unittest.TestCase):
     def test_container_build_uses_its_cpu_budget_for_the_selected_targets(self) -> None:
         lock = load_lock()
+        effective_lock = replace(lock, commit="c" * 40, revision=1, short_commit="ccccccc")
         profiles = load_profiles()
         selections = [[target] for target in TARGETS] + [list(TARGETS)]
         for targets in selections:
@@ -24,7 +26,8 @@ class ParallelBuilderTests(unittest.TestCase):
                         "libmpv_build.builder.available_cpu_count", return_value=24
                     ) as cpus,
                     mock.patch(
-                        "libmpv_build.builder.resolve_upstream_sources", return_value=lock
+                        "libmpv_build.builder.resolve_upstream_sources",
+                        return_value=effective_lock,
                     ) as resolve,
                     mock.patch(
                         "libmpv_build.builder.load_profiles", return_value=profiles
@@ -47,15 +50,18 @@ class ParallelBuilderTests(unittest.TestCase):
                     lock, root / ".cache", mpv_commit="c" * 40
                 )
                 run.assert_not_called()
-                clean.assert_called_once_with(root / "dist", lock.artifact_id, targets)
+                clean.assert_called_once_with(
+                    root / "dist", effective_lock.artifact_id, targets
+                )
                 self.assertEqual(len(receipts), len(targets))
                 self.assertEqual(target_builder.call_count, len(targets))
                 for target, call in zip(targets, target_builder.call_args_list):
-                    self.assertEqual(call.args, (lock, profiles[target]))
+                    self.assertEqual(call.args, (effective_lock, profiles[target]))
                     self.assertEqual(call.kwargs["jobs"], 24)
                     self.assertEqual(call.kwargs["ndk"], "/sdk/ndk")
                     self.assertEqual(call.kwargs["toolchain"], "/sdk/mingw")
                     self.assertTrue(call.kwargs["verify_cache"])
+                    self.assertEqual(call.kwargs["base_lock_raw"], lock.raw)
 
     def test_host_build_starts_the_container_before_resolving_build_inputs(self) -> None:
         lock = load_lock()

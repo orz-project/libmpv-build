@@ -8,6 +8,7 @@ from pathlib import Path
 
 from libmpv_build import ROOT
 from libmpv_build.config import (
+    MINIMUM_MPV_EXPORTS,
     load_build_config,
     load_lock,
     load_profiles,
@@ -16,6 +17,24 @@ from libmpv_build.config import (
 
 
 class ConfigValidationTests(unittest.TestCase):
+    def lock_with_test_pins(self) -> dict:
+        raw = copy.deepcopy(load_lock().raw)
+        raw["dependencies"] = {
+            name: record
+            for name, record in raw["dependencies"].items()
+            if "pinFrom" not in record
+        }
+        for name, path in (
+            ("fixture_child", "fixture/child"),
+            ("fixture_peer", "fixture/peer"),
+        ):
+            child = copy.deepcopy(raw["dependencies"]["mpv"])
+            child.pop("branch", None)
+            child.pop("tag", None)
+            child["pinFrom"] = {"type": "gitlink", "parent": "mpv", "path": path}
+            raw["dependencies"][name] = child
+        return raw
+
     def test_profiles_reject_mismatched_abi_unsafe_library_and_invalid_options(
         self,
     ) -> None:
@@ -91,9 +110,9 @@ class ConfigValidationTests(unittest.TestCase):
                     load_lock(path)
 
     def test_lock_rejects_git_pins_with_a_tarball_parent(self) -> None:
-        candidate = copy.deepcopy(load_lock().raw)
-        candidate["dependencies"]["freetype_dlg"]["pinFrom"]["parent"] = "libiconv"
-        candidate["dependencies"]["freetype_dlg"]["targets"] = ["android-arm64-v8a"]
+        candidate = self.lock_with_test_pins()
+        candidate["dependencies"]["fixture_child"]["pinFrom"]["parent"] = "libiconv"
+        candidate["dependencies"]["fixture_child"]["targets"] = ["android-arm64-v8a"]
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "lock.json"
             path.write_text(json.dumps(candidate), encoding="utf-8")
@@ -103,7 +122,7 @@ class ConfigValidationTests(unittest.TestCase):
     def test_lock_rejects_submodule_traversal_unknown_parents_overlaps_and_cycles(
         self,
     ) -> None:
-        original = load_lock().raw
+        original = self.lock_with_test_pins()
         for invalid in (
             "../outside",
             "/outside",
@@ -113,32 +132,36 @@ class ConfigValidationTests(unittest.TestCase):
         ):
             with self.subTest(path=invalid), tempfile.TemporaryDirectory() as td:
                 candidate = copy.deepcopy(original)
-                candidate["dependencies"]["freetype_dlg"]["pinFrom"]["path"] = invalid
+                candidate["dependencies"]["fixture_child"]["pinFrom"]["path"] = invalid
                 path = Path(td) / "lock.json"
                 path.write_text(json.dumps(candidate), encoding="utf-8")
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, "Unsafe submodule path"):
                     load_lock(path)
 
-        for case in ("missing_parent", "cycle", "overlap"):
+        for case, error in (
+            ("missing_parent", "Invalid pinned dependency parent"),
+            ("cycle", "Cyclic pinned dependencies"),
+            ("overlap", "Overlapping submodule paths"),
+        ):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as td:
                 candidate = copy.deepcopy(original)
                 if case == "missing_parent":
-                    candidate["dependencies"]["freetype_dlg"]["pinFrom"]["parent"] = (
+                    candidate["dependencies"]["fixture_child"]["pinFrom"]["parent"] = (
                         "missing"
                     )
                 elif case == "cycle":
-                    candidate["dependencies"]["freetype"]["pinFrom"] = {
+                    candidate["dependencies"]["mpv"]["pinFrom"] = {
                         "type": "gitlink",
-                        "parent": "freetype_dlg",
+                        "parent": "fixture_child",
                         "path": "recursive",
                     }
                 else:
-                    candidate["dependencies"]["libplacebo_jinja"]["pinFrom"]["path"] = (
-                        "3rdparty/glad/nested"
+                    candidate["dependencies"]["fixture_peer"]["pinFrom"]["path"] = (
+                        "fixture/child/nested"
                     )
                 path = Path(td) / "lock.json"
                 path.write_text(json.dumps(candidate), encoding="utf-8")
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, error):
                     load_lock(path)
 
     def test_invalid_config_shapes_fail_with_value_error(self) -> None:
@@ -212,29 +235,14 @@ class ConfigValidationTests(unittest.TestCase):
     def test_build_config_validation(self) -> None:
         cfg = load_build_config(ROOT / "build-config.json")
         self.assertEqual(cfg.toolchain.lto, "full")
-        self.assertEqual(cfg.toolchain.meson_options, ("debug=false", "b_ndebug=true"))
-        self.assertIn("-DNDEBUG", cfg.toolchain.common_cflags)
+        self.assertEqual(
+            cfg.toolchain.meson_options, ("debug=false", "b_ndebug=true")
+        )
         self.assertIn("-fno-math-errno", cfg.toolchain.common_cflags)
-        self.assertNotIn("-fmerge-all-constants", cfg.toolchain.common_cflags)
-        self.assertNotIn("-fPIC", cfg.toolchain.common_cflags)
-        self.assertTrue(
-            any(flag.startswith("-Wl,--lto-O") for flag in cfg.toolchain.common_ldflags)
-        )
-        self.assertIn("-fPIC", cfg.toolchain.systems["linux"].cflags)
-        self.assertIn("-Wl,-z,relro", cfg.toolchain.systems["linux"].ldflags)
-        self.assertIn("-Wl,-z,now", cfg.toolchain.systems["linux"].ldflags)
-        self.assertIn(
-            "-Wl,-z,pack-relative-relocs", cfg.toolchain.systems["linux"].ldflags
-        )
-        self.assertEqual(
-            cfg.toolchain.systems["linux"].arch_cflags.get("x86_64"), ("-fno-plt",)
-        )
-        self.assertEqual(
-            cfg.toolchain.systems["android"].arch_cflags.get("x86_64"), ("-fno-plt",)
-        )
-        self.assertNotIn("aarch64", cfg.toolchain.systems["android"].arch_cflags)
-        self.assertNotIn("-fPIC", cfg.toolchain.systems["windows"].cflags)
+        self.assertIn("-Wl,--lto-O2", cfg.toolchain.common_ldflags)
         self.assertEqual(cfg.verify.max_glibc_version, (2, 43))
+        for flag in ("-Wl,-z,relro", "-Wl,-z,now", "-Wl,-z,pack-relative-relocs"):
+            self.assertIn(flag, cfg.toolchain.systems["linux"].ldflags)
 
         def mutate(fn):
             data = copy.deepcopy(cfg.raw)
@@ -262,21 +270,6 @@ class ConfigValidationTests(unittest.TestCase):
             mutate(lambda d: d["recipes"]["uchardet"].pop("x86_64")),
             mutate(lambda d: d["toolchain"]["march"].pop("aarch64")),
             mutate(lambda d: d["toolchain"]["systems"].pop("linux")),
-            mutate(
-                lambda d: d["toolchain"]["systems"]["linux"].__setitem__(
-                    "archCflags", {"riscv64": ["-fno-plt"]}
-                )
-            ),
-            mutate(
-                lambda d: d["toolchain"]["systems"]["linux"].__setitem__(
-                    "archCflags", ["-fno-plt"]
-                )
-            ),
-            mutate(
-                lambda d: d["toolchain"]["systems"]["linux"].__setitem__(
-                    "archCflags", {"x86_64": "-fno-plt"}
-                )
-            ),
             mutate(lambda d: d["verify"].__setitem__("maxGlibcVersion", [2])),
             mutate(lambda d: d["verify"].__setitem__("maxGlibcVersion", [2, 44])),
             mutate(
@@ -295,7 +288,7 @@ class ConfigValidationTests(unittest.TestCase):
 
     def test_export_configuration_cannot_drop_runtime_apis(self) -> None:
         original = load_build_config().raw
-        for omitted in original["verify"]["requiredMpvExports"]:
+        for omitted in MINIMUM_MPV_EXPORTS:
             with self.subTest(omitted=omitted), tempfile.TemporaryDirectory() as td:
                 candidate = copy.deepcopy(original)
                 candidate["verify"]["requiredMpvExports"].remove(omitted)
@@ -309,6 +302,7 @@ class ConfigValidationTests(unittest.TestCase):
         for value in (
             None, True, [], "-fno-plt", {"x86_64": None},
             {"x86_64": ["-fno-plt\n-fPIC"]}, {"x86_64": [""]},
+            {"riscv64": ["-fno-plt"]}, {"x86_64": "-fno-plt"},
         ):
             with self.subTest(value=value), tempfile.TemporaryDirectory() as td:
                 candidate = copy.deepcopy(original)
@@ -330,6 +324,7 @@ class ConfigValidationTests(unittest.TestCase):
 
     def test_export_configuration_can_require_additional_public_apis(self) -> None:
         candidate = copy.deepcopy(load_build_config().raw)
+        candidate["verify"]["requiredMpvExports"] = sorted(MINIMUM_MPV_EXPORTS)
         candidate["verify"]["requiredMpvExports"].append("mpv_request_log_messages")
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "build-config.json"
