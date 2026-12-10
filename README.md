@@ -145,11 +145,15 @@ python3 -m libmpv_build release-notes --output release-notes.md
 | --- | --- |
 | `pull_request` | 运行单元测试 |
 | `schedule`（每日 UTC 20:30，北京时间次日 04:30） | 同步上游快照并推送，随后构建四个目标，有更新且构建校验全部通过时发布 Release |
-| `workflow_dispatch` | 通过 `mode` 选择操作、`publish` 选择发布策略。可选填写 `mpv_commit`，留空则跟踪最新 `master` |
+| `workflow_dispatch` | 通过 `update`、`build`、`publish` 分别控制快照更新、构建和发布。可选填写 `mpv_commit`，留空则跟踪最新 `master` |
 
-手动触发时，`mode` 可选 `build only`（默认）、`update only`、`update&build`。`publish` 可选 `Always publish`、`never publish`（默认）、`only publish after updates`。发布要求四个目标构建和校验成功。
+| 手动参数 | 行为 |
+| --- | --- |
+| `update` | 默认关闭，勾选后更新、提交并推送依赖快照 |
+| `build` | `always`（默认）每次构建，`never` 跳过构建，`only build after updates` 仅在快照有更新时构建 |
+| `publish` | `always` 每次发布，`never`（默认）跳过发布，`only publish after updates` 仅在快照有更新时发布。发布要求四个目标构建和校验成功 |
 
-所有模式先运行单元测试，Release tag 为 `<short_hash>-r<revision>`。
+关闭 `update` 或填写 `mpv_commit` 时保留原快照，`only build after updates` 会跳过构建。所有运行先执行单元测试，Release tag 为 `<short_hash>-r<revision>`。
 
 ## 仓库结构
 

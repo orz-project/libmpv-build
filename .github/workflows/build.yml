@@ -4,23 +4,28 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      mode:
-        description: Run mode
+      update:
+        description: Update the dependency snapshot
+        type: boolean
+        required: true
+        default: false
+      build:
+        description: Build policy
         type: choice
         required: true
-        default: build only
+        default: always
         options:
-          - build only
-          - update only
-          - update&build
+          - always
+          - never
+          - only build after updates
       publish:
         description: Release publishing policy
         type: choice
         required: true
-        default: never publish
+        default: never
         options:
-          - Always publish
-          - never publish
+          - always
+          - never
           - only publish after updates
       mpv_commit:
         description: Optional mpv commit SHA
@@ -70,19 +75,19 @@ jobs:
       - name: Resolve build metadata and optionally update the snapshot
         id: lock
         env:
-          MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'update&build' }}
+          UPDATE_SNAPSHOT: ${{ github.event_name == 'schedule' || inputs.update }}
           MPV_COMMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.mpv_commit || '' }}
         run: |
           set -euo pipefail
           git config user.name libmpv-build
           git config user.email libmpv-build@users.noreply.github.com
           args=(update --github-output "$GITHUB_OUTPUT")
-          if [ "$MODE" != 'build only' ]; then
+          if [ "$UPDATE_SNAPSHOT" = 'true' ]; then
             args+=(--write --commit)
           fi
           if [ -n "$MPV_COMMIT" ]; then
             args+=(--mpv-commit "$MPV_COMMIT")
-          elif [ "$MODE" = 'build only' ]; then
+          elif [ "$UPDATE_SNAPSHOT" != 'true' ]; then
             args+=(--mpv-commit refs/heads/master)
           fi
           python3 -m libmpv_build "${args[@]}"
@@ -94,7 +99,11 @@ jobs:
 
   build:
     needs: [test, prepare]
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'update only')
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' &&
+       (inputs.build == 'always' ||
+        (inputs.build == 'only build after updates' && needs.prepare.outputs.changed == 'true')))
     runs-on: ubuntu-26.04
     timeout-minutes: 180
     strategy:
@@ -146,7 +155,7 @@ jobs:
       needs.build.result == 'success' &&
       ((github.event_name == 'schedule' && needs.prepare.outputs.changed == 'true') ||
        (github.event_name == 'workflow_dispatch' &&
-        (inputs.publish == 'Always publish' ||
+        (inputs.publish == 'always' ||
          (inputs.publish == 'only publish after updates' && needs.prepare.outputs.changed == 'true'))))
     runs-on: ubuntu-26.04
     permissions:
