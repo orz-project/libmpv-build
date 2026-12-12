@@ -1,6 +1,6 @@
 {
-    "commit": "afd386480c27e8556e9fdef503a9ca82ab754d4f",
-    "revision": 3,
+    "commit": "55de5f1627c4a1b308fb08d420a34d09798a34ec",
+    "revision": 1,
     "toolchains": {
         "android": {
             "version": "r30",
@@ -206,9 +206,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-bd819969bc5d",
-            "commit": "bd819969bc5de677e9ed01bba984d8799a7ea04e",
-            "date": "2026-12-09T14:36:28+01:00"
+            "version": "git-6d11c1c35cbf",
+            "commit": "6d11c1c35cbf17e24e5a04b54621016ddfa273aa",
+            "date": "2026-12-12T00:38:29+01:00"
         },
         "ffmpeg": {
             "repository": "https://github.com/FFmpeg/FFmpeg.git",
@@ -219,9 +219,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-a08586ab6154",
-            "commit": "a08586ab61540afbf523538f6896af8969a22483",
-            "date": "2026-12-09T23:07:45Z"
+            "version": "git-38a0c7b67e85",
+            "commit": "38a0c7b67e85eddfc54a353e8f23dbcdaabd1803",
+            "date": "2026-12-12T00:26:41Z"
         },
         "mpv": {
             "repository": "https://github.com/mpv-player/mpv.git",
@@ -232,9 +232,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-afd386480c27",
-            "commit": "afd386480c27e8556e9fdef503a9ca82ab754d4f",
-            "date": "2026-12-06T17:35:48Z"
+            "version": "git-55de5f1627c4",
+            "commit": "55de5f1627c4a1b308fb08d420a34d09798a34ec",
+            "date": "2026-12-12T00:39:31+01:00"
         },
         "shaderc": {
             "repository": "https://github.com/google/shaderc.git",
@@ -265,9 +265,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-69adb3b9f65b",
-            "commit": "69adb3b9f65bd88e3b1794dc04dd3a9de660f13b",
-            "date": "2026-12-08T15:12:04Z"
+            "version": "git-27673755cc88",
+            "commit": "27673755cc88467e5d201001df7152475275a97f",
+            "date": "2026-12-10T21:36:58Z"
         },
         "libplacebo_glad": {
             "repository": "https://github.com/Dav1dde/glad",
