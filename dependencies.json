@@ -1,6 +1,6 @@
 {
     "commit": "55de5f1627c4a1b308fb08d420a34d09798a34ec",
-    "revision": 1,
+    "revision": 2,
     "toolchains": {
         "android": {
             "version": "r30",
@@ -193,9 +193,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-49f9be0be47a",
-            "commit": "49f9be0be47a5fc9e0903a80b1e9b353f2b33f29",
-            "date": "2026-12-08T15:03:41+09:00"
+            "version": "git-2e1691164926",
+            "commit": "2e16911649264b851e77c820206cbcf64aa01021",
+            "date": "2026-12-13T02:36:00+09:00"
         },
         "libplacebo": {
             "repository": "https://github.com/haasn/libplacebo.git",
@@ -206,9 +206,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-6d11c1c35cbf",
-            "commit": "6d11c1c35cbf17e24e5a04b54621016ddfa273aa",
-            "date": "2026-12-12T00:38:29+01:00"
+            "version": "git-4bbb69d64180",
+            "commit": "4bbb69d641804f41c10c63c477602aae9328a60a",
+            "date": "2026-12-13T02:08:50+01:00"
         },
         "ffmpeg": {
             "repository": "https://github.com/FFmpeg/FFmpeg.git",
@@ -219,9 +219,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-38a0c7b67e85",
-            "commit": "38a0c7b67e85eddfc54a353e8f23dbcdaabd1803",
-            "date": "2026-12-12T00:26:41Z"
+            "version": "git-6936ed9324b1",
+            "commit": "6936ed9324b1476336dd44f14ca4b19a58168b61",
+            "date": "2026-12-13T15:35:52Z"
         },
         "mpv": {
             "repository": "https://github.com/mpv-player/mpv.git",
