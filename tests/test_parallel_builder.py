@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from libmpv_build.builder import TargetBuilder, build_targets
@@ -12,6 +14,38 @@ from libmpv_build.config import TARGETS, load_lock, load_profiles
 
 
 class ParallelBuilderTests(unittest.TestCase):
+    def test_build_metadata_records_actual_dependencies_for_each_target(self) -> None:
+        lock = load_lock()
+        profiles = load_profiles()
+        for target in ("linux-x64", "windows-x64", "android-arm64-v8a"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                (root / "dependencies.json").write_text(json.dumps(lock.raw))
+                builder = TargetBuilder(lock, profiles[target], jobs=1, root=root)
+                with (
+                    mock.patch.dict(os.environ, {"LIBMPV_BUILD_CONTAINER": "1"}),
+                    mock.patch("libmpv_build.builder._validate_loaded_build_config"),
+                    mock.patch("libmpv_build.builder._build_inputs_snapshot", return_value={}),
+                    mock.patch("libmpv_build.builder._delivery_inputs_snapshot", return_value={}),
+                    mock.patch("libmpv_build.builder.load_profiles", return_value=profiles),
+                    mock.patch("libmpv_build.builder.prepare_toolchain", return_value=SimpleNamespace(
+                        compiler_version="clang fixture", strip="llvm-strip",
+                    )),
+                    mock.patch("libmpv_build.builder.write_toolchain_files"),
+                    mock.patch("libmpv_build.builder.resolve_build_order", return_value=["mpv"]),
+                    mock.patch("libmpv_build.builder.dependency_identity", return_value="mpv-id"),
+                    mock.patch("libmpv_build.builder._stage_is_valid", return_value=True),
+                    mock.patch("libmpv_build.builder.assemble_prefix", side_effect=lambda stages, prefix: prefix.mkdir(parents=True)),
+                    mock.patch("libmpv_build.builder.capture_cmd", return_value="tool fixture"),
+                    mock.patch("libmpv_build.builder.package_target"),
+                ):
+                    builder.build()
+                metadata = json.loads((builder.prefix / "build-info.json").read_text())
+                snapshot = metadata["sourceSnapshot"]
+                self.assertEqual(snapshot["commit"], lock.commit)
+                self.assertEqual(snapshot["dependencies"], lock.dependency_dicts_for_target(target))
+                self.assertEqual(set(snapshot["toolchains"]), {"linux", profiles[target].system})
+
     def test_container_build_uses_its_cpu_budget_for_the_selected_targets(self) -> None:
         lock = load_lock()
         effective_lock = replace(lock, commit="c" * 40, revision=1, short_commit="ccccccc")

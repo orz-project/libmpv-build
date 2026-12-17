@@ -365,6 +365,15 @@ class TargetBuilder:
                 "lto": BUILD_CONFIG.toolchain.lto,
             },
             "depIdentities": dep_ids,
+            "sourceSnapshot": {
+                "commit": self.lock.commit,
+                "revision": self.lock.revision,
+                "dependencies": self.lock.dependency_dicts_for_target(self.profile.name),
+                "toolchains": {
+                    system: self.lock.toolchains[system].raw
+                    for system in {"linux", self.profile.system}
+                },
+            },
             "deliveryInputs": _delivery_inputs_snapshot(self.profile, self.prefix),
             "buildTools": {
                 "meson": capture_cmd(["meson", "--version"]),

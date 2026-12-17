@@ -13,6 +13,7 @@ from unittest import mock
 from libmpv_build import ROOT
 from libmpv_build.config import OPTIMIZATION_TIERS, TARGETS, load_lock, load_profiles
 from libmpv_build.recipes import (
+    ANDROID_DECODER_SURFACE_PATCH,
     RECIPES,
     BuildContext,
     _build_shaderc,
@@ -311,6 +312,42 @@ class ConfigAndRecipesTests(unittest.TestCase):
             )
             cfg.write_text(json.dumps(cfg_data), encoding="utf-8")
             self.assertNotEqual(original, identity())
+
+    def test_decoder_surface_patch_only_invalidates_android_mpv(self) -> None:
+        lock = load_lock()
+        profiles = load_profiles()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            shutil.copytree(ROOT / "libmpv_build", root / "libmpv_build")
+            shutil.copytree(ROOT / "patches", root / "patches")
+            shutil.copy2(ROOT / "build-config.json", root / "build-config.json")
+            shutil.copy2(ROOT / "Dockerfile", root / "Dockerfile")
+
+            def identities() -> dict[tuple[str, str], str]:
+                return {
+                    (target, name): dependency_identity(
+                        name,
+                        lock=lock,
+                        profile=profile,
+                        jobs=1,
+                        compiler_version="clang",
+                        upstream_ids={
+                            dep: "stable" for dep in RECIPES[name].deps_for(profile.system)
+                        },
+                        root=root,
+                    )
+                    for target, profile in profiles.items()
+                    for name in ("mpv", "zlib-ng")
+                }
+
+            before = identities()
+            with (root / ANDROID_DECODER_SURFACE_PATCH).open("ab") as patch:
+                patch.write(b"\n")
+            after = identities()
+            self.assertEqual(
+                {item for item in before if before[item] != after[item]},
+                {("android-arm64-v8a", "mpv"), ("android-x86_64", "mpv")},
+            )
 
     def test_ffmpeg_disables_debug_and_deduplicates_flags(self) -> None:
         profiles = load_profiles()

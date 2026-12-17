@@ -1,227 +1,291 @@
 name: libmpv build
 
 on:
-  pull_request:
-  workflow_dispatch:
-    inputs:
-      update:
-        description: Update the dependency snapshot
-        type: boolean
-        required: true
-        default: false
-      build:
-        description: Build policy
-        type: choice
-        required: true
-        default: always
-        options:
-          - always
-          - never
-          - only build after updates
-      publish:
-        description: Release publishing policy
-        type: choice
-        required: true
-        default: never
-        options:
-          - always
-          - never
-          - only publish after updates
-      mpv_commit:
-        description: Optional mpv commit SHA
-        type: string
-        required: false
-        default: ''
-  schedule:
-    - cron: '30 20 * * *'
+    workflow_dispatch:
+        inputs:
+            update:
+                description: Update the dependency snapshot
+                type: boolean
+                required: true
+                default: false
+            build:
+                description: Build policy
+                type: choice
+                required: true
+                default: always
+                options:
+                    - always
+                    - never
+                    - only build after updates
+            publish:
+                description: Release publishing policy
+                type: choice
+                required: true
+                default: never
+                options:
+                    - always
+                    - never
+                    - only publish after updates
+            mpv_commit:
+                description: Optional mpv commit SHA or ref
+                type: string
+                required: false
+                default: ""
+    schedule:
+        - cron: "30 20 * * *"
 
 permissions:
-  contents: read
+    contents: read
 
 concurrency:
-  group: libmpv-build-${{ github.ref }}
-  cancel-in-progress: false
+    group: libmpv-build-${{ github.ref }}
+    cancel-in-progress: true
 
 jobs:
-  test:
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: Run unit tests
-        run: python3 -m unittest discover -s tests -v
+    test:
+        runs-on: ubuntu-26.04
+        steps:
+            - uses: actions/checkout@v7
+            - name: Run unit tests
+              run: python3 -m unittest discover -s tests -v
 
-  prepare:
-    needs: test
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: write
-    outputs:
-      changed: ${{ steps.lock.outputs.changed }}
-      commit: ${{ steps.lock.outputs.commit }}
-      mpv_commit: ${{ steps.lock.outputs.mpv_commit }}
-      short_hash: ${{ steps.lock.outputs.short_hash }}
-      release_tag: ${{ steps.lock.outputs.release_tag }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: true
-      - name: Restore source archive cache
-        uses: actions/cache@v6
-        with:
-          path: .cache
-          key: libmpv-sources-${{ hashFiles('dependencies.json') }}
-          restore-keys: libmpv-sources-
-      - name: Resolve build metadata and optionally update the snapshot
-        id: lock
-        env:
-          UPDATE_SNAPSHOT: ${{ github.event_name == 'schedule' || inputs.update }}
-          MPV_COMMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.mpv_commit || '' }}
-        run: |
-          set -euo pipefail
-          git config user.name libmpv-build
-          git config user.email libmpv-build@users.noreply.github.com
-          args=(update --github-output "$GITHUB_OUTPUT")
-          if [ "$UPDATE_SNAPSHOT" = 'true' ]; then
-            args+=(--write --commit)
-          fi
-          if [ -n "$MPV_COMMIT" ]; then
-            args+=(--mpv-commit "$MPV_COMMIT")
-          elif [ "$UPDATE_SNAPSHOT" != 'true' ]; then
-            args+=(--mpv-commit refs/heads/master)
-          fi
-          python3 -m libmpv_build "${args[@]}"
-      - name: Preserve the dependency snapshot before any build
-        if: steps.lock.outputs.changed == 'true'
-        env:
-          BRANCH: ${{ github.ref_name }}
-        run: git push origin "HEAD:$BRANCH"
+    prepare:
+        needs: test
+        runs-on: ubuntu-26.04
+        permissions:
+            contents: write
+        outputs:
+            changed: ${{ steps.lock.outputs.changed }}
+            commit: ${{ steps.lock.outputs.commit }}
+            mpv_commit: ${{ steps.lock.outputs.mpv_commit }}
+            short_hash: ${{ steps.lock.outputs.short_hash }}
+            release_tag: ${{ steps.lock.outputs.release_tag }}
+        steps:
+            - uses: actions/checkout@v7
+            - name: Restore source and download cache
+              uses: actions/cache@v6
+              with:
+                  path: |
+                      .cache/git
+                      .cache/archives
+                      .cache/sources
+                      .cache/toolchains
+                  key: libmpv-sources-v2-${{ hashFiles('dependencies.json') }}-prepare-${{ github.run_id }}-${{ github.run_attempt }}
+                  restore-keys: libmpv-sources-v2-
+            - name: Resolve build metadata and optionally update the snapshot
+              id: lock
+              env:
+                  UPDATE_SNAPSHOT: ${{ github.event_name == 'schedule' || inputs.update }}
+                  MPV_COMMIT: ${{ github.event_name == 'workflow_dispatch' && inputs.mpv_commit || '' }}
+              run: |
+                  set -euo pipefail
+                  git config user.name libmpv-build
+                  git config user.email libmpv-build@users.noreply.github.com
+                  args=(update --github-output "$GITHUB_OUTPUT")
+                  if [ "$UPDATE_SNAPSHOT" = 'true' ]; then
+                    args+=(--write --commit)
+                  fi
+                  if [ -n "$MPV_COMMIT" ]; then
+                    args+=(--mpv-commit "$MPV_COMMIT")
+                  elif [ "$UPDATE_SNAPSHOT" != 'true' ]; then
+                    args+=(--mpv-commit refs/heads/master)
+                  fi
+                  python3 -m libmpv_build "${args[@]}"
+            - name: Preserve the dependency snapshot before any build
+              if: steps.lock.outputs.changed == 'true'
+              env:
+                  BRANCH: ${{ github.ref_name }}
+              run: git push origin "HEAD:$BRANCH"
 
-  build:
-    needs: [test, prepare]
-    if: >-
-      github.event_name == 'schedule' ||
-      (github.event_name == 'workflow_dispatch' &&
-       (inputs.build == 'always' ||
-        (inputs.build == 'only build after updates' && needs.prepare.outputs.changed == 'true')))
-    runs-on: ubuntu-26.04
-    timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [android-arm64-v8a, android-x86_64, windows-x64, linux-x64]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.commit }}
-      - uses: actions/cache@v6
-        with:
-          path: |
-            .cache
-            build/${{ matrix.target }}
-          key: libmpv-${{ matrix.target }}-${{ hashFiles('build-config.json', 'dependencies.json', 'libmpv_build/**', 'targets.json', 'Dockerfile', 'patches/**') }}
-          restore-keys: libmpv-${{ matrix.target }}-
-      - name: Build and verify target
-        env:
-          MPV_COMMIT: ${{ needs.prepare.outputs.mpv_commit }}
-        run: |
-          mkdir -p build/logs
-          set -o pipefail
-          python3 -m libmpv_build build \
-            --target "${{ matrix.target }}" \
-            --mpv-commit "$MPV_COMMIT" 2>&1 | tee "build/logs/${{ matrix.target }}.log"
-      - name: Upload built artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: libmpv-${{ matrix.target }}
-          path: |
-            dist/libmpv-*.zip
-            dist/SHA256SUMS
-          if-no-files-found: error
-      - name: Upload build logs
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: libmpv-logs-${{ matrix.target }}
-          path: |
-            build/logs/**
-            build/${{ matrix.target }}/builddirs/**/meson-logs/meson-log.txt
-            build/${{ matrix.target }}/builddirs/ffmpeg/ffbuild/config.log
-          if-no-files-found: warn
+    build:
+        needs: [test, prepare]
+        if: >-
+            github.event_name == 'schedule' ||
+            (github.event_name == 'workflow_dispatch' &&
+             (inputs.build == 'always' ||
+              (inputs.build == 'only build after updates' && needs.prepare.outputs.changed == 'true')))
+        runs-on: ubuntu-26.04
+        timeout-minutes: 180
+        strategy:
+            fail-fast: false
+            matrix:
+                target:
+                    [android-arm64-v8a, android-x86_64, windows-x64, linux-x64]
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  ref: ${{ needs.prepare.outputs.commit }}
 
-  release:
-    needs: [prepare, build]
-    if: >-
-      needs.build.result == 'success' &&
-      ((github.event_name == 'schedule' && needs.prepare.outputs.changed == 'true') ||
-       (github.event_name == 'workflow_dispatch' &&
-        (inputs.publish == 'always' ||
-         (inputs.publish == 'only publish after updates' && needs.prepare.outputs.changed == 'true'))))
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.commit }}
-          fetch-depth: 0
-      - uses: actions/download-artifact@v8
-        with:
-          name: libmpv-android-arm64-v8a
-          path: artifacts/android-arm64-v8a
-      - uses: actions/download-artifact@v8
-        with:
-          name: libmpv-android-x86_64
-          path: artifacts/android-x86_64
-      - uses: actions/download-artifact@v8
-        with:
-          name: libmpv-windows-x64
-          path: artifacts/windows-x64
-      - uses: actions/download-artifact@v8
-        with:
-          name: libmpv-linux-x64
-          path: artifacts/linux-x64
-      - name: Assemble release assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHORT_HASH: ${{ needs.prepare.outputs.short_hash }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
-          MPV_COMMIT: ${{ needs.prepare.outputs.mpv_commit }}
-          COMMIT: ${{ needs.prepare.outputs.commit }}
-        run: |
-          set -euo pipefail
-          mkdir -p release-files
-          for target in android-arm64-v8a android-x86_64 windows-x64 linux-x64; do
-            file="libmpv-${RELEASE_TAG}-${target}.zip"
-            src="$(find "artifacts/${target}" -type f -name "$file" -print -quit)"
-            test -n "$src"
-            cp "$src" "release-files/${file}"
-          done
-          (cd release-files && sha256sum libmpv-*.zip > SHA256SUMS)
-          python3 -m libmpv_build release-notes \
-            --tag "$RELEASE_TAG" \
-            --commit "$COMMIT" \
-            --mpv-commit "$MPV_COMMIT" \
-            --sums release-files/SHA256SUMS \
-            --output release-notes.md
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
-          COMMIT: ${{ needs.prepare.outputs.commit }}
-        run: |
-          set -euo pipefail
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" \
-              release-files/libmpv-*.zip \
-              release-files/SHA256SUMS \
-              --clobber
-            gh release edit "$RELEASE_TAG" --notes-file release-notes.md
-          else
-            gh release create "$RELEASE_TAG" \
-              release-files/libmpv-*.zip \
-              release-files/SHA256SUMS \
-              --target "$COMMIT" \
-              --title "$RELEASE_TAG" \
-              --notes-file release-notes.md
-          fi
+            - name: Resolve Docker build image identity
+              id: image-key
+              run: |
+                  python3 - <<'PY' >> "$GITHUB_OUTPUT"
+                  from libmpv_build.builder import container_image_identity
+                  from libmpv_build.config import load_lock
+
+                  identity, _ = container_image_identity(load_lock())
+                  print(f"identity={identity}")
+                  PY
+
+            - name: Restore Docker build image cache
+              id: docker-cache
+              uses: actions/cache@v6
+              with:
+                  path: .docker-cache/image.tar
+                  key: libmpv-docker-${{ steps.image-key.outputs.identity }}
+
+            - name: Load or build Docker build image
+              id: image
+              env:
+                  DOCKER_CACHE_HIT: ${{ steps.docker-cache.outputs.cache-hit }}
+              run: |
+                  set -euo pipefail
+                  if [ "$DOCKER_CACHE_HIT" = 'true' ] && [ -f .docker-cache/image.tar ]; then
+                    docker load -i .docker-cache/image.tar
+                  fi
+                  image=$(python3 -m libmpv_build container-image | tee /dev/stderr | tail -n 1)
+                  if [ "$DOCKER_CACHE_HIT" != 'true' ] || [ ! -f .docker-cache/image.tar ]; then
+                    mkdir -p .docker-cache
+                    docker save "$image" -o .docker-cache/image.tar
+                  fi
+                  image_id=$(docker image inspect --format '{{.Id}}' "$image")
+                  echo "id=${image_id#sha256:}" >> "$GITHUB_OUTPUT"
+
+            - name: Restore source and download cache
+              uses: actions/cache@v6
+              with:
+                  path: |
+                      .cache/git
+                      .cache/archives
+                      .cache/sources
+                      .cache/toolchains
+                  key: libmpv-sources-v2-${{ hashFiles('dependencies.json') }}-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  restore-keys: libmpv-sources-v2-
+
+            - name: Restore target build cache
+              uses: actions/cache@v6
+              env:
+                  BUILD_CACHE_PREFIX: libmpv-stages-${{ matrix.target }}-${{ steps.image.outputs.id }}
+              with:
+                  path: build/${{ matrix.target }}
+                  key: ${{ env.BUILD_CACHE_PREFIX }}-${{ hashFiles('build-config.json', 'dependencies.json', 'libmpv_build/**', 'targets.json', 'patches/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
+                  restore-keys: ${{ env.BUILD_CACHE_PREFIX }}-
+
+            - name: Build and verify target
+              env:
+                  MPV_COMMIT: ${{ needs.prepare.outputs.mpv_commit }}
+              run: |
+                  mkdir -p build/logs
+                  set -o pipefail
+                  python3 -m libmpv_build build \
+                    --target "${{ matrix.target }}" \
+                    --mpv-commit "$MPV_COMMIT" 2>&1 | tee "build/logs/${{ matrix.target }}.log"
+            - name: Upload built artifacts
+              uses: actions/upload-artifact@v7
+              with:
+                  name: libmpv-${{ matrix.target }}
+                  path: |
+                      dist/libmpv-*.zip
+                      dist/SHA256SUMS
+                  if-no-files-found: error
+            - name: Upload target build metadata
+              uses: actions/upload-artifact@v7
+              with:
+                  name: libmpv-build-info-${{ matrix.target }}
+                  path: build/${{ matrix.target }}/prefix/build-info.json
+                  if-no-files-found: error
+            - name: Upload build logs
+              if: always()
+              uses: actions/upload-artifact@v7
+              with:
+                  name: libmpv-logs-${{ matrix.target }}
+                  path: |
+                      build/logs/**
+                      build/${{ matrix.target }}/builddirs/**/meson-logs/meson-log.txt
+                      build/${{ matrix.target }}/builddirs/ffmpeg/ffbuild/config.log
+                  if-no-files-found: warn
+
+    release:
+        needs: [prepare, build]
+        if: >-
+            needs.build.result == 'success' &&
+            ((github.event_name == 'schedule' && needs.prepare.outputs.changed == 'true') ||
+             (github.event_name == 'workflow_dispatch' &&
+              (inputs.publish == 'always' ||
+               (inputs.publish == 'only publish after updates' && needs.prepare.outputs.changed == 'true'))))
+        runs-on: ubuntu-26.04
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  ref: ${{ needs.prepare.outputs.commit }}
+                  fetch-depth: 0
+            - uses: actions/download-artifact@v8
+              with:
+                  name: libmpv-android-arm64-v8a
+                  path: artifacts/android-arm64-v8a
+            - uses: actions/download-artifact@v8
+              with:
+                  name: libmpv-android-x86_64
+                  path: artifacts/android-x86_64
+            - uses: actions/download-artifact@v8
+              with:
+                  name: libmpv-windows-x64
+                  path: artifacts/windows-x64
+            - uses: actions/download-artifact@v8
+              with:
+                  name: libmpv-linux-x64
+                  path: artifacts/linux-x64
+            - name: Download target build metadata
+              uses: actions/download-artifact@v8
+              with:
+                  pattern: libmpv-build-info-*
+                  path: build-metadata
+            - name: Assemble release assets
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
+                  RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+                  MPV_COMMIT: ${{ needs.prepare.outputs.mpv_commit }}
+                  COMMIT: ${{ needs.prepare.outputs.commit }}
+              run: |
+                  set -euo pipefail
+                  mkdir -p release-files
+                  build_infos=()
+                  for target in android-arm64-v8a android-x86_64 windows-x64 linux-x64; do
+                    file="libmpv-${RELEASE_TAG}-${target}.zip"
+                    (cd "artifacts/${target}" && sha256sum "$file" | cmp - SHA256SUMS)
+                    cp "artifacts/${target}/${file}" "release-files/${file}"
+                    build_infos+=("build-metadata/libmpv-build-info-${target}/build-info.json")
+                  done
+                  (cd release-files && sha256sum libmpv-*.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
+                  python3 -m libmpv_build release-notes \
+                    --tag "$RELEASE_TAG" \
+                    --commit "$COMMIT" \
+                    --mpv-commit "$MPV_COMMIT" \
+                    --build-info "${build_infos[@]}" \
+                    --sums release-files/SHA256SUMS \
+                    --output release-notes.md
+            - name: Publish GitHub Release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
+                  RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+                  COMMIT: ${{ needs.prepare.outputs.commit }}
+              run: |
+                  set -euo pipefail
+                  if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+                    gh release upload "$RELEASE_TAG" \
+                      release-files/libmpv-*.zip \
+                      release-files/SHA256SUMS \
+                      --clobber
+                    gh release edit "$RELEASE_TAG" --notes-file release-notes.md
+                  else
+                    gh release create "$RELEASE_TAG" \
+                      release-files/libmpv-*.zip \
+                      release-files/SHA256SUMS \
+                      --target "$COMMIT" \
+                      --title "$RELEASE_TAG" \
+                      --notes-file release-notes.md
+                  fi

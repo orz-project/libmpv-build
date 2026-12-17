@@ -395,7 +395,7 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
             baseline_label="1111111-r1",
         )
         self.assertIn("Release `b0841e8-r1`", notes)
-        self.assertIn("依赖变更明细（对比 `1111111-r1`）", notes)
+        self.assertIn("依赖变更明细（对比 `1111111-r1` 中记录的快照）", notes)
         self.assertIn("| ffmpeg | 9.0 (`11111111`) | `222222222222` |", notes)
         self.assertIn("| bzip2 | 1.0.8 (`00000000`) | （移除） |", notes)
         self.assertIn("| toolchain:android | r29 | r30 |", notes)
@@ -416,6 +416,54 @@ class UpdateAndReleaseNotesTests(unittest.TestCase):
         ) as run:
             self.assertEqual(resolve_baseline_lock(), (baseline, "HEAD~1"))
         self.assertIn("HEAD~1:dependencies.json", run.call_args.args[0])
+
+    def test_release_notes_uses_actual_target_snapshots(self) -> None:
+        current = self.snapshot_fixture()
+        new_mpv = "a" * 40
+        baseline = copy.deepcopy(current)
+        infos = []
+        for target, ffmpeg_commit in (("linux-x64", "b" * 40), ("windows-x64", "c" * 40)):
+            snapshot = copy.deepcopy(current)
+            snapshot["commit"] = new_mpv
+            snapshot["dependencies"] = {
+                "mpv": {"commit": new_mpv, "version": "git-aaaaaaaaaaaa", "date": "2026-12-10"},
+                "ffmpeg": {"commit": ffmpeg_commit, "version": f"git-{ffmpeg_commit[:12]}", "date": "2026-12-11"},
+            }
+            infos.append({"target": target, "artifactId": "aaaaaaa-r1", "sourceSnapshot": snapshot})
+        notes = generate_release_notes(
+            current, "abc  libmpv.zip\n", tag="aaaaaaa-r1", commit="repo-sha",
+            mpv_commit=new_mpv, baseline=baseline, baseline_label="1111111-r2", build_infos=infos,
+        )
+        self.assertIn("## linux-x64", notes)
+        self.assertIn("## windows-x64", notes)
+        self.assertIn("`bbbbbbbbbbbb`", notes)
+        self.assertIn("`cccccccccccc`", notes)
+        self.assertIn("| mpv | `111111111111` | `aaaaaaaaaaaa` |", notes)
+        self.assertIn("2026-12-10", notes)
+
+    def test_release_notes_rejects_mismatched_or_duplicate_build_metadata(self) -> None:
+        current = self.snapshot_fixture()
+        info = {"target": "linux-x64", "artifactId": "1111111-r2", "sourceSnapshot": current}
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            generate_release_notes(current, "", tag="1111111-r2", commit="HEAD", build_infos=[info, info])
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            generate_release_notes(current, "", tag="different", commit="HEAD", build_infos=[info])
+        with self.assertRaisesRegex(ValueError, "sourceSnapshot"):
+            generate_release_notes(
+                current, "", tag="1111111-r2", commit="HEAD",
+                build_infos=[{"target": "linux-x64", "artifactId": "1111111-r2"}],
+            )
+
+    def test_release_notes_override_uses_effective_commit_without_stale_date(self) -> None:
+        current = self.snapshot_fixture()
+        current["dependencies"]["mpv"]["date"] = "old-mpv-date"
+        notes = generate_release_notes(
+            current, "", tag="aaaaaaa-r1", commit="HEAD", mpv_commit="a" * 40,
+            baseline=current, baseline_label="1111111-r2",
+        )
+        self.assertIn("| mpv | `111111111111` | `aaaaaaaaaaaa` |", notes)
+        self.assertIn("| mpv | git-aaaaaaaaaaaa | `aaaaaaaaaaaa` | - |", notes)
+        self.assertNotIn("old-mpv-date", notes)
 
     def test_release_notes_baseline_skips_prereleases_and_current_tag(self) -> None:
         baseline = {"dependencies": {"mpv": {"version": "git-aaaaaaa"}}}

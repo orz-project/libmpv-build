@@ -65,14 +65,13 @@ for you. Read the file `COPYING.LGPLv3` or, if you have enabled GPL parts,
 
 There are a handful of files under other licensing terms, namely:
 
-* The files `libavcodec/jfdctfst.c`, `libavcodec/jfdctint_template.c` and
+- The files `libavcodec/jfdctfst.c`, `libavcodec/jfdctint_template.c` and
   `libavcodec/jrevdct.c` are taken from libjpeg, see the top of the files for
   licensing details. Specifically note that you must credit the IJG in the
   documentation accompanying your program if you only distribute executables.
   You must also indicate any changes including additions and deletions to
   those three files in the documentation.
-* `tests/reference.pnm` is under the expat license.
-
+- `tests/reference.pnm` is under the expat license.
 
 ## External libraries
 
@@ -82,6 +81,7 @@ affect the licensing of binaries resulting from the combination.
 ### Compatible libraries
 
 The following libraries are under GPL version 2:
+
 - avisynth
 - frei0r
 - libcdio
@@ -98,6 +98,7 @@ When combining them with FFmpeg, FFmpeg needs to be licensed as GPL as well by
 passing `--enable-gpl` to configure.
 
 The following libraries are under LGPL version 3:
+
 - gmp
 - libaribb24
 - liblensfun

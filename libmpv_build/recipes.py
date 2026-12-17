@@ -615,12 +615,28 @@ def _mpv_final_link_args(tc: ToolchainContext) -> list[str]:
     return final
 
 
+ANDROID_DECODER_SURFACE_PATCH = Path("patches/android-decoder-surface-release.patch")
+
+
 def _build_mpv(ctx: BuildContext, destdir: Path, stage_prefix: Path) -> None:
     if ctx.tc.profile.system == "linux":
         rewrite_linux_pc_system_libs(
             ctx.tc.prefix / "lib/pkgconfig", LINUX_SYSTEM_LIBRARIES
         )
     source = ctx.prepare_source("mpv")
+    if ctx.tc.profile.system == "android":
+        run_cmd(
+            [
+                "patch",
+                "--batch",
+                "--forward",
+                "--fuzz=0",
+                "-p1",
+                "-i",
+                ROOT / ANDROID_DECODER_SURFACE_PATCH,
+            ],
+            cwd=source,
+        )
     patch_mpv_meson(
         source,
         final_link_args=_mpv_final_link_args(ctx.tc),
@@ -1012,4 +1028,6 @@ def dependency_identity(
         )
         if map_file.is_file():
             hasher.update(map_file.read_bytes())
+        if profile.system == "android":
+            hasher.update((root / ANDROID_DECODER_SURFACE_PATCH).read_bytes())
     return hasher.hexdigest()

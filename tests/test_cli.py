@@ -155,7 +155,7 @@ class CliPackageTests(unittest.TestCase):
             "linux-x64", Path("build/prefix"), cli.ROOT / "dist", "llvm-strip"
         )
 
-    def test_release_notes_with_explicit_mpv_commit_skips_baseline_lookup(self) -> None:
+    def test_release_notes_with_explicit_mpv_commit_compares_baseline(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             lock_path = root / "dependencies.json"
@@ -170,7 +170,7 @@ class CliPackageTests(unittest.TestCase):
             with (
                 contextlib.redirect_stdout(io.StringIO()) as output,
                 mock.patch(
-                    "libmpv_build.cli.resolve_baseline_lock"
+                    "libmpv_build.cli.resolve_baseline_lock", return_value=(None, None)
                 ) as baseline_lookup,
             ):
                 self.assertEqual(
@@ -191,11 +191,40 @@ class CliPackageTests(unittest.TestCase):
                     ),
                     0,
                 )
-            baseline_lookup.assert_not_called()
+            baseline_lookup.assert_called_once_with(None, current_tag="1234567-r1")
             text = output.getvalue()
             self.assertIn("Release `1234567-r1`", text)
             self.assertIn("1234567890ab", text)
             self.assertIn("libmpv-1234567-r1-linux-x64.zip", text)
+
+    def test_release_notes_reads_uploaded_build_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            locked = {"commit": "a" * 40, "dependencies": {}}
+            lock_path = root / "dependencies.json"
+            lock_path.write_text(json.dumps(locked), encoding="utf-8")
+            build_info = root / "build-info.json"
+            build_info.write_text(json.dumps({
+                "target": "linux-x64",
+                "artifactId": "aaaaaaa-r1",
+                "sourceSnapshot": {
+                    **locked,
+                    "dependencies": {
+                        "ffmpeg": {"version": "actual-build-version", "commit": "b" * 40},
+                    },
+                },
+            }), encoding="utf-8")
+            with (
+                contextlib.redirect_stdout(io.StringIO()) as output,
+                mock.patch("libmpv_build.cli.resolve_baseline_lock", return_value=(None, None)),
+            ):
+                self.assertEqual(main([
+                    "release-notes", "--lock", str(lock_path),
+                    "--sums", str(root / "absent-sums"),
+                    "--tag", "aaaaaaa-r1", "--build-info", str(build_info),
+                ]), 0)
+            self.assertIn("actual-build-version", output.getvalue())
+            self.assertIn("## linux-x64", output.getvalue())
 
 
 class LockSafetyTests(unittest.TestCase):

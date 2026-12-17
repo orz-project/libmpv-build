@@ -101,6 +101,13 @@ def _build_parser() -> argparse.ArgumentParser:
     notes_p.add_argument(
         "--mpv-commit", help="Full mpv commit SHA built for this release"
     )
+    notes_p.add_argument(
+        "--build-info",
+        type=Path,
+        nargs="+",
+        default=[],
+        help="Read actual dependency snapshots from target build-info.json files",
+    )
     notes_p.add_argument("--output", type=Path)
 
     return parser
@@ -216,11 +223,7 @@ def main(argv: list[str] | None = None) -> int:
             else 1
         )
         tag = args.tag or f"{effective_mpv[:7]}-r{effective_revision}"
-        baseline, label = (
-            (None, None)
-            if args.mpv_commit and args.mpv_commit != current.get("commit")
-            else resolve_baseline_lock(args.baseline_ref, current_tag=tag)
-        )
+        baseline, label = resolve_baseline_lock(args.baseline_ref, current_tag=tag)
         notes = generate_release_notes(
             current,
             sums_text,
@@ -229,6 +232,9 @@ def main(argv: list[str] | None = None) -> int:
             baseline=baseline,
             baseline_label=label,
             mpv_commit=args.mpv_commit,
+            build_infos=[
+                json.loads(path.read_text(encoding="utf-8")) for path in args.build_info
+            ],
         )
         if args.output:
             args.output.write_text(notes, encoding="utf-8")

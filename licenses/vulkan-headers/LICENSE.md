@@ -15,5 +15,5 @@ SPDX-License-Identifier: Apache-2.0 OR MIT
 
 Full license text of these licenses is available at:
 
-  * Apache-2.0: https://opensource.org/licenses/Apache-2.0
-  * MIT: https://opensource.org/licenses/MIT
+- Apache-2.0: https://opensource.org/licenses/Apache-2.0
+- MIT: https://opensource.org/licenses/MIT

@@ -1,6 +1,6 @@
 {
     "commit": "55de5f1627c4a1b308fb08d420a34d09798a34ec",
-    "revision": 2,
+    "revision": 3,
     "toolchains": {
         "android": {
             "version": "r30",
@@ -123,9 +123,7 @@
         },
         "win-iconv": {
             "repository": "https://github.com/win-iconv/win-iconv.git",
-            "targets": [
-                "windows-x64"
-            ],
+            "targets": ["windows-x64"],
             "tag": "v0.0.11",
             "version": "0.0.11",
             "commit": "70a279dcfe6318bbe63e019e33b3230b55c19762",
@@ -134,29 +132,21 @@
         "libiconv": {
             "url": "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.19.1.tar.gz",
             "stripPrefix": "libiconv-1.19.1",
-            "targets": [
-                "android-arm64-v8a",
-                "android-x86_64"
-            ],
+            "targets": ["android-arm64-v8a", "android-x86_64"],
             "version": "1.19.1",
             "date": "2026-10-31T14:44:43+00:00"
         },
         "nv-codec-headers": {
             "repository": "https://github.com/FFmpeg/nv-codec-headers.git",
             "branch": "master",
-            "targets": [
-                "windows-x64",
-                "linux-x64"
-            ],
+            "targets": ["windows-x64", "linux-x64"],
             "version": "git-f2053071ea93",
             "commit": "f2053071ea93137255b6dcf42e9b4c9e0965a44e",
             "date": "2026-10-24T18:26:16+02:00"
         },
         "wayland": {
             "repository": "https://gitlab.freedesktop.org/wayland/wayland.git",
-            "targets": [
-                "linux-x64"
-            ],
+            "targets": ["linux-x64"],
             "tag": "1.26.0",
             "version": "1.26.0",
             "commit": "87cc8a8728a923fc57938faa81ba0e74f34ecdc7",
@@ -164,9 +154,7 @@
         },
         "wayland-protocols": {
             "repository": "https://gitlab.freedesktop.org/wayland/wayland-protocols.git",
-            "targets": [
-                "linux-x64"
-            ],
+            "targets": ["linux-x64"],
             "tag": "1.50",
             "version": "1.50",
             "commit": "3eab2dccf4bfdd85c16d312a6c8c8fbc2a6e73a8",
@@ -174,11 +162,7 @@
         },
         "fontconfig": {
             "repository": "https://gitlab.freedesktop.org/fontconfig/fontconfig.git",
-            "targets": [
-                "android-arm64-v8a",
-                "android-x86_64",
-                "linux-x64"
-            ],
+            "targets": ["android-arm64-v8a", "android-x86_64", "linux-x64"],
             "tag": "2.18.4",
             "version": "2.18.4",
             "commit": "fbe1d59967aabb7b05e785c7a86704a1ece8fa6f",
@@ -239,9 +223,7 @@
         "shaderc": {
             "repository": "https://github.com/google/shaderc.git",
             "branch": "main",
-            "targets": [
-                "windows-x64"
-            ],
+            "targets": ["windows-x64"],
             "version": "git-337b018a12cd",
             "commit": "337b018a12cd319f25b85f0237d5028b6e287205",
             "date": "2026-12-03T16:12:55-05:00"
@@ -249,9 +231,7 @@
         "spirv-cross": {
             "repository": "https://github.com/KhronosGroup/SPIRV-Cross.git",
             "branch": "main",
-            "targets": [
-                "windows-x64"
-            ],
+            "targets": ["windows-x64"],
             "version": "git-41c2648c7d1d",
             "commit": "41c2648c7d1d45b9c97922af2f6ad75e26802c29",
             "date": "2026-12-04T13:24:42+01:00"
@@ -357,9 +337,7 @@
         "glslang": {
             "repository": "https://github.com/KhronosGroup/glslang.git",
             "version": "git-d1af4663be4a",
-            "targets": [
-                "windows-x64"
-            ],
+            "targets": ["windows-x64"],
             "pinFrom": {
                 "type": "deps",
                 "parent": "shaderc",
@@ -371,9 +349,7 @@
         "spirv-headers": {
             "repository": "https://github.com/KhronosGroup/SPIRV-Headers.git",
             "version": "git-fb1379425b16",
-            "targets": [
-                "windows-x64"
-            ],
+            "targets": ["windows-x64"],
             "pinFrom": {
                 "type": "deps",
                 "parent": "shaderc",
@@ -385,9 +361,7 @@
         "spirv-tools": {
             "repository": "https://github.com/KhronosGroup/SPIRV-Tools.git",
             "version": "git-bae21b0eccf2",
-            "targets": [
-                "windows-x64"
-            ],
+            "targets": ["windows-x64"],
             "pinFrom": {
                 "type": "deps",
                 "parent": "shaderc",

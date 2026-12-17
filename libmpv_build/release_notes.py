@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from . import ROOT
+from .config import TARGETS
 
 
 def _dep_label(record: dict) -> str:
@@ -19,23 +20,13 @@ def _dep_label(record: dict) -> str:
     return version
 
 
-def generate_release_notes(
-    current: dict,
-    sums_text: str,
-    *,
-    tag: str,
-    commit: str,
-    baseline: dict | None = None,
-    baseline_label: str | None = None,
-    mpv_commit: str | None = None,
-) -> str:
-    effective_mpv_commit = mpv_commit or current["commit"]
-    mpv_short = effective_mpv_commit[:12]
-    lines = [
-        f"Release `{tag}` (mpv `{mpv_short}`, repo commit `{commit}`)",
-        "",
-    ]
-    if baseline is not None:
+def _snapshot_notes(
+    current: dict, baseline: dict | None, baseline_label: str | None
+) -> list[str]:
+    lines: list[str] = []
+    if baseline is None:
+        lines += ["### 依赖变更明细", "", "未找到可比较的基线快照。", ""]
+    else:
         old_deps = baseline.get("dependencies", {})
         new_deps = current.get("dependencies", {})
         changes: list[tuple[str, str, str]] = []
@@ -56,12 +47,18 @@ def generate_release_notes(
         old_tc = baseline.get("toolchains", {})
         new_tc = current.get("toolchains", {})
         for tc in sorted(set(old_tc) | set(new_tc)):
-            ov = old_tc.get(tc, {}).get("version", "-")
-            nv = new_tc.get(tc, {}).get("version", "-")
-            if ov != nv:
-                changes.append((f"toolchain:{tc}", ov, nv))
+            old = old_tc.get(tc, {})
+            new = new_tc.get(tc, {})
+            if old != new:
+                changes.append(
+                    (
+                        f"toolchain:{tc}",
+                        old.get("version") or old.get("image", "-"),
+                        new.get("version") or new.get("image", "-"),
+                    )
+                )
         lines.append(
-            f"### 依赖变更明细（对比 `{baseline_label}`）"
+            f"### 依赖变更明细（对比 `{baseline_label}` 中记录的快照）"
             if baseline_label
             else "### 依赖变更明细"
         )
@@ -71,26 +68,79 @@ def generate_release_notes(
             for name, ov, nv in changes:
                 lines.append(f"| {name} | {ov} | {nv} |")
         else:
-            lines.append("本次依赖与工具链快照无变化（构建规则或配置更新）。")
+            lines.append("本次依赖与工具链快照无变化。")
         lines.append("")
-
     lines += [
         "### 当前依赖快照",
         "",
         "| 组件 | 版本 | 提交 | 日期 |",
         "| --- | --- | --- | --- |",
     ]
-    for name, rec in current.get("dependencies", {}).items():
-        if "pinFrom" in rec:
-            continue
-        if name == "mpv" and mpv_commit and rec.get("commit") != mpv_commit:
-            version = f"git-{mpv_commit[:12]}"
-            dep_commit = mpv_commit[:12]
-        else:
-            version = rec.get("version") or "-"
-            dep_commit = rec.get("commit", "")[:12] or "-"
-        date = rec.get("date") or "-"
+    for name, record in current.get("dependencies", {}).items():
+        version = record.get("version") or "-"
+        dep_commit = record.get("commit", "")[:12] or "-"
+        date = record.get("date") or "-"
         lines.append(f"| {name} | {version} | `{dep_commit}` | {date} |")
+    return lines
+
+
+def generate_release_notes(
+    current: dict,
+    sums_text: str,
+    *,
+    tag: str,
+    commit: str,
+    baseline: dict | None = None,
+    baseline_label: str | None = None,
+    mpv_commit: str | None = None,
+    build_infos: list[dict] | None = None,
+) -> str:
+    effective_mpv_commit = mpv_commit or current["commit"]
+    lines = [
+        f"Release `{tag}` (mpv `{effective_mpv_commit}`, repo commit `{commit}`)",
+        "",
+    ]
+    if build_infos:
+        seen: set[str] = set()
+        for info in build_infos:
+            target = info.get("target")
+            snapshot = info.get("sourceSnapshot")
+            if target not in TARGETS or not isinstance(snapshot, dict):
+                raise ValueError("Build metadata must contain a target and sourceSnapshot")
+            if target in seen:
+                raise ValueError(f"Duplicate build metadata for {target}")
+            if info.get("artifactId") != tag or snapshot.get("commit") != effective_mpv_commit:
+                raise ValueError(f"Build metadata for {target} does not match release {tag}")
+            seen.add(target)
+            target_baseline = baseline
+            if baseline is not None:
+                target_baseline = {
+                    **baseline,
+                    "dependencies": {
+                        name: record
+                        for name, record in baseline.get("dependencies", {}).items()
+                        if target in record.get("targets", [target])
+                    },
+                    "toolchains": {
+                        name: record
+                        for name, record in baseline.get("toolchains", {}).items()
+                        if name in snapshot.get("toolchains", {})
+                    },
+                }
+            lines += [f"## {target}", ""]
+            lines += _snapshot_notes(snapshot, target_baseline, baseline_label)
+            lines.append("")
+    else:
+        effective = {**current, "dependencies": dict(current.get("dependencies", {}))}
+        mpv = effective["dependencies"].get("mpv", {})
+        if mpv_commit and mpv.get("commit") != mpv_commit:
+            effective["dependencies"]["mpv"] = {
+                **mpv,
+                "commit": mpv_commit,
+                "version": f"git-{mpv_commit[:12]}",
+                "date": "-",
+            }
+        lines += _snapshot_notes(effective, baseline, baseline_label)
     lines += ["", "### SHA256SUMS", "", "```", sums_text.strip(), "```", ""]
     return "\n".join(lines)
 
