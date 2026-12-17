@@ -1,6 +1,6 @@
 {
-    "commit": "55de5f1627c4a1b308fb08d420a34d09798a34ec",
-    "revision": 3,
+    "commit": "af46702b0501c33c3affee36bd0b2ea871528b83",
+    "revision": 1,
     "toolchains": {
         "android": {
             "version": "r30",
@@ -39,9 +39,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-12da134eb39c",
-            "commit": "12da134eb39c7889724a90286e8383312cc62d0e",
-            "date": "2026-12-09T10:47:00+02:00"
+            "version": "git-cb287e947ecb",
+            "commit": "cb287e947ecb40e1fb6626212143fdb35743c5a7",
+            "date": "2026-12-16T22:57:39Z"
         },
         "freetype": {
             "repository": "https://gitlab.freedesktop.org/freetype/freetype.git",
@@ -123,7 +123,9 @@
         },
         "win-iconv": {
             "repository": "https://github.com/win-iconv/win-iconv.git",
-            "targets": ["windows-x64"],
+            "targets": [
+                "windows-x64"
+            ],
             "tag": "v0.0.11",
             "version": "0.0.11",
             "commit": "70a279dcfe6318bbe63e019e33b3230b55c19762",
@@ -132,21 +134,29 @@
         "libiconv": {
             "url": "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.19.1.tar.gz",
             "stripPrefix": "libiconv-1.19.1",
-            "targets": ["android-arm64-v8a", "android-x86_64"],
+            "targets": [
+                "android-arm64-v8a",
+                "android-x86_64"
+            ],
             "version": "1.19.1",
             "date": "2026-10-31T14:44:43+00:00"
         },
         "nv-codec-headers": {
             "repository": "https://github.com/FFmpeg/nv-codec-headers.git",
             "branch": "master",
-            "targets": ["windows-x64", "linux-x64"],
+            "targets": [
+                "windows-x64",
+                "linux-x64"
+            ],
             "version": "git-f2053071ea93",
             "commit": "f2053071ea93137255b6dcf42e9b4c9e0965a44e",
             "date": "2026-10-24T18:26:16+02:00"
         },
         "wayland": {
             "repository": "https://gitlab.freedesktop.org/wayland/wayland.git",
-            "targets": ["linux-x64"],
+            "targets": [
+                "linux-x64"
+            ],
             "tag": "1.26.0",
             "version": "1.26.0",
             "commit": "87cc8a8728a923fc57938faa81ba0e74f34ecdc7",
@@ -154,7 +164,9 @@
         },
         "wayland-protocols": {
             "repository": "https://gitlab.freedesktop.org/wayland/wayland-protocols.git",
-            "targets": ["linux-x64"],
+            "targets": [
+                "linux-x64"
+            ],
             "tag": "1.50",
             "version": "1.50",
             "commit": "3eab2dccf4bfdd85c16d312a6c8c8fbc2a6e73a8",
@@ -162,7 +174,11 @@
         },
         "fontconfig": {
             "repository": "https://gitlab.freedesktop.org/fontconfig/fontconfig.git",
-            "targets": ["android-arm64-v8a", "android-x86_64", "linux-x64"],
+            "targets": [
+                "android-arm64-v8a",
+                "android-x86_64",
+                "linux-x64"
+            ],
             "tag": "2.18.4",
             "version": "2.18.4",
             "commit": "fbe1d59967aabb7b05e785c7a86704a1ece8fa6f",
@@ -177,9 +193,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-2e1691164926",
-            "commit": "2e16911649264b851e77c820206cbcf64aa01021",
-            "date": "2026-12-13T02:36:00+09:00"
+            "version": "git-e8d515ae1b70",
+            "commit": "e8d515ae1b7021fa2c888daec730b7a90bd6f276",
+            "date": "2026-12-14T13:47:56+09:00"
         },
         "libplacebo": {
             "repository": "https://github.com/haasn/libplacebo.git",
@@ -190,9 +206,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-4bbb69d64180",
-            "commit": "4bbb69d641804f41c10c63c477602aae9328a60a",
-            "date": "2026-12-13T02:08:50+01:00"
+            "version": "git-56c9a572529f",
+            "commit": "56c9a572529f61c5df08ad37c64c462410c194af",
+            "date": "2026-12-16T17:57:13+01:00"
         },
         "ffmpeg": {
             "repository": "https://github.com/FFmpeg/FFmpeg.git",
@@ -203,9 +219,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-6936ed9324b1",
-            "commit": "6936ed9324b1476336dd44f14ca4b19a58168b61",
-            "date": "2026-12-13T15:35:52Z"
+            "version": "git-a969c0ca8ab4",
+            "commit": "a969c0ca8ab42e99afa652baf1b724a241893a39",
+            "date": "2026-12-16T21:08:34+01:00"
         },
         "mpv": {
             "repository": "https://github.com/mpv-player/mpv.git",
@@ -216,22 +232,26 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-55de5f1627c4",
-            "commit": "55de5f1627c4a1b308fb08d420a34d09798a34ec",
-            "date": "2026-12-12T00:39:31+01:00"
+            "version": "git-af46702b0501",
+            "commit": "af46702b0501c33c3affee36bd0b2ea871528b83",
+            "date": "2026-12-16T20:00:08+01:00"
         },
         "shaderc": {
             "repository": "https://github.com/google/shaderc.git",
             "branch": "main",
-            "targets": ["windows-x64"],
-            "version": "git-337b018a12cd",
-            "commit": "337b018a12cd319f25b85f0237d5028b6e287205",
-            "date": "2026-12-03T16:12:55-05:00"
+            "targets": [
+                "windows-x64"
+            ],
+            "version": "git-159cccb8c9cd",
+            "commit": "159cccb8c9cd6df56050da7c9c8b205c51c878ed",
+            "date": "2026-12-16T11:16:47-05:00"
         },
         "spirv-cross": {
             "repository": "https://github.com/KhronosGroup/SPIRV-Cross.git",
             "branch": "main",
-            "targets": ["windows-x64"],
+            "targets": [
+                "windows-x64"
+            ],
             "version": "git-41c2648c7d1d",
             "commit": "41c2648c7d1d45b9c97922af2f6ad75e26802c29",
             "date": "2026-12-04T13:24:42+01:00"
@@ -336,39 +356,45 @@
         },
         "glslang": {
             "repository": "https://github.com/KhronosGroup/glslang.git",
-            "version": "git-d1af4663be4a",
-            "targets": ["windows-x64"],
+            "version": "git-66850bf2d404",
+            "targets": [
+                "windows-x64"
+            ],
             "pinFrom": {
                 "type": "deps",
                 "parent": "shaderc",
                 "variable": "glslang_revision"
             },
-            "commit": "d1af4663be4afac702c852479b233a93272165b9",
-            "date": "2026-12-01T16:20:08-07:00"
+            "commit": "66850bf2d4049f53589bfd873e0a6bd9558614d2",
+            "date": "2026-12-15T17:28:20-05:00"
         },
         "spirv-headers": {
             "repository": "https://github.com/KhronosGroup/SPIRV-Headers.git",
-            "version": "git-fb1379425b16",
-            "targets": ["windows-x64"],
+            "version": "git-7944ae812232",
+            "targets": [
+                "windows-x64"
+            ],
             "pinFrom": {
                 "type": "deps",
                 "parent": "shaderc",
                 "variable": "spirv_headers_revision"
             },
-            "commit": "fb1379425b16e58dcbdda7be0f8604a7f5cdce78",
-            "date": "2026-11-20T13:14:37-08:00"
+            "commit": "7944ae8122329d77f6618b5984bd95335828eb1a",
+            "date": "2026-12-09T12:02:34-05:00"
         },
         "spirv-tools": {
             "repository": "https://github.com/KhronosGroup/SPIRV-Tools.git",
-            "version": "git-bae21b0eccf2",
-            "targets": ["windows-x64"],
+            "version": "git-45f2b8cea92c",
+            "targets": [
+                "windows-x64"
+            ],
             "pinFrom": {
                 "type": "deps",
                 "parent": "shaderc",
                 "variable": "spirv_tools_revision"
             },
-            "commit": "bae21b0eccf2959ae63addd37723403a30eb1070",
-            "date": "2026-11-25T15:07:58-05:00"
+            "commit": "45f2b8cea92c76604e009a74691aba16ba9035f2",
+            "date": "2026-12-15T14:40:47-05:00"
         }
     }
 }
