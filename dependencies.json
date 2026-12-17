@@ -1,6 +1,6 @@
 {
     "commit": "af46702b0501c33c3affee36bd0b2ea871528b83",
-    "revision": 1,
+    "revision": 2,
     "toolchains": {
         "android": {
             "version": "r30",
@@ -219,9 +219,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-a969c0ca8ab4",
-            "commit": "a969c0ca8ab42e99afa652baf1b724a241893a39",
-            "date": "2026-12-16T21:08:34+01:00"
+            "version": "git-351935ff3dc0",
+            "commit": "351935ff3dc077e4b4ec82178f81535f3ddd716e",
+            "date": "2026-12-17T16:38:22Z"
         },
         "mpv": {
             "repository": "https://github.com/mpv-player/mpv.git",
