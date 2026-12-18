@@ -1,6 +1,6 @@
 {
     "commit": "af46702b0501c33c3affee36bd0b2ea871528b83",
-    "revision": 2,
+    "revision": 3,
     "toolchains": {
         "android": {
             "version": "r30",
@@ -206,9 +206,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-56c9a572529f",
-            "commit": "56c9a572529f61c5df08ad37c64c462410c194af",
-            "date": "2026-12-16T17:57:13+01:00"
+            "version": "git-4cae5a1bdc32",
+            "commit": "4cae5a1bdc32084b4757eca9906433d56f3aa3d4",
+            "date": "2026-12-17T20:28:28+01:00"
         },
         "ffmpeg": {
             "repository": "https://github.com/FFmpeg/FFmpeg.git",
@@ -219,9 +219,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-351935ff3dc0",
-            "commit": "351935ff3dc077e4b4ec82178f81535f3ddd716e",
-            "date": "2026-12-17T16:38:22Z"
+            "version": "git-3f04372a0bbf",
+            "commit": "3f04372a0bbf1ef52c5ba8ead21f456fef4d1955",
+            "date": "2026-12-18T06:21:38Z"
         },
         "mpv": {
             "repository": "https://github.com/mpv-player/mpv.git",
@@ -265,9 +265,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-27673755cc88",
-            "commit": "27673755cc88467e5d201001df7152475275a97f",
-            "date": "2026-12-10T21:36:58Z"
+            "version": "git-b32b336a4e54",
+            "commit": "b32b336a4e540ca06c830c48deee337b6f5bca20",
+            "date": "2026-12-18T03:52:01Z"
         },
         "libplacebo_glad": {
             "repository": "https://github.com/Dav1dde/glad",
