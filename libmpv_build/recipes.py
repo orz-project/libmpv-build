@@ -20,6 +20,7 @@ from .config import (
     FFMPEG_DECODERS,
     FFMPEG_DEMUXERS,
     FFMPEG_DESKTOP_DECODERS,
+    FFMPEG_ENCODERS,
     FFMPEG_FILTERS,
     FFMPEG_PARSERS,
     FFMPEG_PROTOCOLS,
@@ -495,6 +496,7 @@ def _ffmpeg_flags(tc: ToolchainContext) -> tuple[list[str], dict[str, str]]:
         "--disable-devices",
         "--disable-avdevice",
         "--disable-encoders",
+        f"--enable-encoder={','.join(FFMPEG_ENCODERS)}",
         "--disable-muxers",
         "--disable-decoders",
         f"--enable-decoder={','.join(decoders)}",
@@ -547,6 +549,7 @@ def _validate_ffmpeg_components(build_dir: Path, system: str) -> None:
     enabled = set(re.findall(r"^#define CONFIG_(\w+) 1$", components, re.MULTILINE))
     builtin_filters = {"buffer", "abuffer", "buffersink", "abuffersink"}
     requested = {
+        "encoder": FFMPEG_ENCODERS,
         "decoder": _ffmpeg_decoders(system),
         "demuxer": FFMPEG_DEMUXERS,
         "parser": FFMPEG_PARSERS,
@@ -860,6 +863,7 @@ RECIPES: dict[str, Recipe] = {
         signature_for=lambda p, _l: {
             "opt": OPTIMIZATION_TIERS["ffmpeg"],
             "lto": BUILD_CONFIG.toolchain.lto,
+            "encoders": list(FFMPEG_ENCODERS),
             "decoders": list(_ffmpeg_decoders(p.system)),
             "demuxers": list(FFMPEG_DEMUXERS),
             "parsers": list(FFMPEG_PARSERS),

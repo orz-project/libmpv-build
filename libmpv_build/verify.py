@@ -612,30 +612,103 @@ def verify_built_headers(built_headers_dir: Path) -> list[str]:
 
 
 def run_linux_smoke(library_path: Path) -> None:
-    script = (
-        "import ctypes, sys\n"
-        "def require(condition, message):\n"
-        "    if not condition:\n"
-        "        raise RuntimeError(message)\n"
-        f"lib = ctypes.CDLL({str(library_path.resolve())!r})\n"
-        "lib.mpv_client_api_version.restype = ctypes.c_ulong\n"
-        "ver = lib.mpv_client_api_version()\n"
-        "require(ver > 0, f'bad api version: {ver}')\n"
-        "lib.mpv_create.restype = ctypes.c_void_p\n"
-        "ctx = lib.mpv_create()\n"
-        "require(ctx, 'mpv_create returned NULL')\n"
-        "lib.mpv_set_option_string.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]\n"
-        "lib.mpv_set_option_string.restype = ctypes.c_int\n"
-        "for name, value in ((b'config', b'no'), (b'load-scripts', b'no'), (b'vo', b'null'), (b'ao', b'null')):\n"
-        "    rc = lib.mpv_set_option_string(ctx, name, value)\n"
-        "    require(rc == 0 or (name == b'load-scripts' and rc == -5), f'bad option: {name!r}: {rc}')\n"
-        "lib.mpv_initialize.argtypes = [ctypes.c_void_p]\n"
-        "lib.mpv_initialize.restype = ctypes.c_int\n"
-        "rc = lib.mpv_initialize(ctx)\n"
-        "require(rc == 0, f'mpv_initialize failed: {rc}')\n"
-        "lib.mpv_terminate_destroy.argtypes = [ctypes.c_void_p]\n"
-        "lib.mpv_terminate_destroy(ctx)\n"
-    )
+    script = f"library_path = {str(library_path.resolve())!r}\n" + r"""
+import ctypes, pathlib, struct, tempfile, time, zlib
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+def png_chunk(kind, payload):
+    return (struct.pack('>I', len(payload)) + kind + payload +
+            struct.pack('>I', zlib.crc32(kind + payload)))
+
+def verify_png(path):
+    data = path.read_bytes()
+    require(data[:8] == b'\x89PNG\r\n\x1a\n', 'screenshot PNG signature is invalid')
+    offset, chunks, compressed = 8, [], []
+    width = height = channels = depth = 0
+    while offset < len(data):
+        require(len(data) - offset >= 12, 'screenshot PNG chunk is truncated')
+        size = struct.unpack_from('>I', data, offset)[0]
+        require(size <= len(data) - offset - 12, 'screenshot PNG payload is truncated')
+        kind = data[offset + 4:offset + 8]
+        payload = data[offset + 8:offset + 8 + size]
+        checksum = struct.unpack_from('>I', data, offset + 8 + size)[0]
+        require(checksum == zlib.crc32(kind + payload), 'screenshot PNG checksum is invalid')
+        chunks.append(kind)
+        if kind == b'IHDR':
+            require(len(chunks) == 1 and size == 13, 'screenshot PNG header is invalid')
+            width, height, depth, color, compression, filtering, interlace = struct.unpack('>IIBBBBB', payload)
+            require((width, height) == (2, 2), 'screenshot PNG dimensions are invalid')
+            require(depth in (8, 16) and color in (2, 6), 'screenshot PNG pixel format is invalid')
+            require((compression, filtering, interlace) == (0, 0, 0), 'screenshot PNG encoding is invalid')
+            channels = 3 if color == 2 else 4
+        elif kind == b'IDAT':
+            compressed.append(payload)
+        elif kind == b'IEND':
+            require(size == 0 and offset + 12 == len(data), 'screenshot PNG ending is invalid')
+        offset += size + 12
+    require(chunks and chunks[0] == b'IHDR' and chunks[-1] == b'IEND' and compressed,
+            'screenshot PNG is incomplete')
+    pixels = zlib.decompress(b''.join(compressed))
+    stride = 1 + width * channels * (depth // 8)
+    require(len(pixels) == height * stride, 'screenshot PNG pixels are incomplete')
+    require(all(pixels[row * stride] <= 4 for row in range(height)), 'screenshot PNG filters are invalid')
+
+lib = ctypes.CDLL(library_path)
+lib.mpv_client_api_version.restype = ctypes.c_ulong
+ver = lib.mpv_client_api_version()
+require(ver > 0, f'bad api version: {ver}')
+lib.mpv_create.restype = ctypes.c_void_p
+lib.mpv_set_option_string.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+lib.mpv_set_option_string.restype = ctypes.c_int
+lib.mpv_initialize.argtypes = [ctypes.c_void_p]
+lib.mpv_initialize.restype = ctypes.c_int
+lib.mpv_command.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_char_p)]
+lib.mpv_command.restype = ctypes.c_int
+lib.mpv_get_property.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_void_p]
+lib.mpv_get_property.restype = ctypes.c_int
+lib.mpv_terminate_destroy.argtypes = [ctypes.c_void_p]
+
+with tempfile.TemporaryDirectory(prefix='libmpv-png-smoke-') as tmp:
+    root = pathlib.Path(tmp)
+    fixture = root / 'fixture.png'
+    fixture.write_bytes(
+        b'\x89PNG\r\n\x1a\n' +
+        png_chunk(b'IHDR', struct.pack('>IIBBBBB', 2, 2, 8, 2, 0, 0, 0)) +
+        png_chunk(b'IDAT', zlib.compress(b'\x00\xff\x00\x00\x00\xff\x00\x00\x00\x00\xff\xff\xff\xff')) +
+        png_chunk(b'IEND', b''))
+    ctx = lib.mpv_create()
+    require(ctx, 'mpv_create returned NULL')
+    try:
+        options = ((b'config', b'no'), (b'load-scripts', b'no'), (b'vo', b'null'),
+                   (b'ao', b'null'), (b'pause', b'yes'), (b'keep-open', b'yes'),
+                   (b'screenshot-sw', b'yes'))
+        for name, value in options:
+            rc = lib.mpv_set_option_string(ctx, name, value)
+            require(rc == 0 or (name == b'load-scripts' and rc == -5), f'bad option: {name!r}: {rc}')
+        rc = lib.mpv_initialize(ctx)
+        require(rc == 0, f'mpv_initialize failed: {rc}')
+        load_args = (ctypes.c_char_p * 4)(b'loadfile', str(fixture).encode(), b'replace', None)
+        rc = lib.mpv_command(ctx, load_args)
+        require(rc == 0, f'fixture load failed: {rc}')
+        deadline = time.monotonic() + 5
+        while True:
+            width = ctypes.c_int64()
+            rc = lib.mpv_get_property(ctx, b'video-params/w', 4, ctypes.byref(width))
+            if rc == 0 and width.value == 2:
+                break
+            require(time.monotonic() < deadline, 'screenshot fixture did not become ready')
+            time.sleep(0.01)
+        output = root / 'screenshot.png'
+        capture_args = (ctypes.c_char_p * 4)(b'screenshot-to-file', str(output).encode(), b'video', None)
+        rc = lib.mpv_command(ctx, capture_args)
+        require(rc == 0, f'PNG screenshot failed: {rc}')
+        verify_png(output)
+    finally:
+        lib.mpv_terminate_destroy(ctx)
+"""
     try:
         proc = subprocess.run(
             [sys.executable, "-c", script],

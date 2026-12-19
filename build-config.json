@@ -2,7 +2,10 @@
     "toolchain": {
         "lto": "full",
         "defaultOpt": "Oz",
-        "mesonOptions": ["debug=false", "b_ndebug=true"],
+        "mesonOptions": [
+            "debug=false",
+            "b_ndebug=true"
+        ],
         "march": {
             "aarch64": "armv8-a",
             "x86_64": "x86-64-v2"
@@ -27,7 +30,9 @@
                     "-fno-semantic-interposition",
                     "-fvisibility=hidden"
                 ],
-                "cxxflags": ["-fvisibility-inlines-hidden"],
+                "cxxflags": [
+                    "-fvisibility-inlines-hidden"
+                ],
                 "ldflags": [
                     "-Wl,-O2",
                     "-Wl,-z,relro",
@@ -36,7 +41,9 @@
                     "-Wl,--lto-partitions={jobs}"
                 ],
                 "archCflags": {
-                    "x86_64": ["-fno-plt"]
+                    "x86_64": [
+                        "-fno-plt"
+                    ]
                 }
             },
             "android": {
@@ -56,7 +63,9 @@
                     "-Wl,--lto-partitions={jobs}"
                 ],
                 "archCflags": {
-                    "x86_64": ["-fno-plt"]
+                    "x86_64": [
+                        "-fno-plt"
+                    ]
                 }
             },
             "windows": {
@@ -65,7 +74,9 @@
                     "-DWINVER=0x0A00",
                     "-DLIBXML_STATIC"
                 ],
-                "cxxflags": ["-static-libstdc++"],
+                "cxxflags": [
+                    "-static-libstdc++"
+                ],
                 "ldflags": [
                     "-static",
                     "-Wl,--Xlink=/opt:lldltopartitions={jobs}"
@@ -130,8 +141,13 @@
             "-DWITH_OPTIM=ON"
         ],
         "dav1d": {
-            "common": ["enable_tests=false", "enable_tools=false"],
-            "x86_64": ["stack_alignment=16"]
+            "common": [
+                "enable_tests=false",
+                "enable_tools=false"
+            ],
+            "x86_64": [
+                "stack_alignment=16"
+            ]
         },
         "freetype": [
             "zlib=enabled",
@@ -140,7 +156,11 @@
             "harfbuzz=disabled",
             "brotli=disabled"
         ],
-        "fribidi": ["tests=false", "docs=false", "bin=false"],
+        "fribidi": [
+            "tests=false",
+            "docs=false",
+            "bin=false"
+        ],
         "harfbuzz": [
             "auto_features=disabled",
             "tests=disabled",
@@ -189,7 +209,9 @@
                 "cache-dir=/nonexistent/fontconfig"
             ]
         },
-        "libass": ["--enable-asm"],
+        "libass": [
+            "--enable-asm"
+        ],
         "uchardet": {
             "common": [
                 "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
@@ -197,7 +219,9 @@
                 "-DBUILD_STATIC=ON",
                 "-DBUILD_BINARY=OFF"
             ],
-            "x86_64": ["-DCHECK_SSE2=ON"]
+            "x86_64": [
+                "-DCHECK_SSE2=ON"
+            ]
         },
         "win-iconv": [
             "-DWIN_ICONV_BUILD_STATIC=ON",
@@ -218,7 +242,9 @@
             "documentation=false",
             "dtd_validation=false"
         ],
-        "wayland-protocols": ["tests=false"],
+        "wayland-protocols": [
+            "tests=false"
+        ],
         "vulkan-headers": [
             "-DVULKAN_HEADERS_ENABLE_TESTS=OFF",
             "-DVULKAN_HEADERS_ENABLE_INSTALL=ON"
@@ -263,7 +289,10 @@
                 "cpp_eh=none",
                 "cpp_rtti=false"
             ],
-            "windows": ["d3d11=enabled", "shaderc=enabled"]
+            "windows": [
+                "d3d11=enabled",
+                "shaderc=enabled"
+            ]
         },
         "mpv": [
             "auto_features=disabled",
@@ -310,6 +339,9 @@
         ]
     },
     "ffmpeg": {
+        "encoders": [
+            "png"
+        ],
         "decoders": {
             "common": [
                 "h264",
@@ -679,7 +711,10 @@
         ]
     },
     "verify": {
-        "maxGlibcVersion": [2, 43],
+        "maxGlibcVersion": [
+            2,
+            43
+        ],
         "requiredMpvExports": [
             "mpv_client_api_version",
             "mpv_command",
@@ -781,7 +816,10 @@
             "winmm.dll",
             "ws2_32.dll"
         ],
-        "windowsSystemDllPrefixes": ["api-ms-win-crt-", "api-ms-win-core-"]
+        "windowsSystemDllPrefixes": [
+            "api-ms-win-crt-",
+            "api-ms-win-core-"
+        ]
     },
     "update": {
         "requiredGitlinks": {
@@ -791,7 +829,9 @@
                 "3rdparty/markupsafe",
                 "3rdparty/fast_float"
             ],
-            "freetype": ["subprojects/dlg"]
+            "freetype": [
+                "subprojects/dlg"
+            ]
         },
         "shadercDeps": [
             {

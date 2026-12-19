@@ -75,6 +75,7 @@ class PatchesConfig:
 
 @dataclass(frozen=True)
 class FfmpegConfig:
+    encoders: tuple[str, ...]
     decoders_common: tuple[str, ...]
     decoders_android: tuple[str, ...]
     decoders_desktop: tuple[str, ...]
@@ -619,6 +620,7 @@ def load_build_config(path: Path | None = None) -> BuildConfig:
     ff_raw = _object(raw.get("ffmpeg"), "FFmpeg configuration")
     ff_dec = _object(ff_raw.get("decoders"), "FFmpeg decoders")
     ffmpeg_cfg = FfmpegConfig(
+        encoders=_text_tuple(ff_raw.get("encoders"), "ffmpeg.encoders"),
         decoders_common=_text_tuple(ff_dec.get("common"), "ffmpeg.decoders.common"),
         decoders_android=_text_tuple(ff_dec.get("android"), "ffmpeg.decoders.android"),
         decoders_desktop=_text_tuple(ff_dec.get("desktop"), "ffmpeg.decoders.desktop"),
@@ -712,6 +714,7 @@ BUILD_CONFIG = load_build_config()
 OPTIMIZATION_TIERS = BUILD_CONFIG.optimization_tiers
 STATIC_PACKAGES = BUILD_CONFIG.static_packages
 FFMPEG_DECODERS = BUILD_CONFIG.ffmpeg.decoders_common
+FFMPEG_ENCODERS = BUILD_CONFIG.ffmpeg.encoders
 FFMPEG_ANDROID_DECODERS = BUILD_CONFIG.ffmpeg.decoders_android
 FFMPEG_DESKTOP_DECODERS = BUILD_CONFIG.ffmpeg.decoders_desktop
 FFMPEG_DEMUXERS = BUILD_CONFIG.ffmpeg.demuxers

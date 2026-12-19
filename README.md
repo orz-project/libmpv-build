@@ -18,7 +18,8 @@ python3 -m libmpv_build <build|container-image|package|verify|update|release-not
 每个目标输出确定性 ZIP `dist/libmpv-<short_hash>-r<revision>-<target>.zip`（内含单个已 strip 的运行库），摘要写入 `dist/SHA256SUMS`。
 
 - 第三方库全部静态链接，仅依赖系统图形/音频接口；对外只导出 `mpv_*`（Android 额外导出 `av_jni_set_java_vm`）
-- 功能：stream callback、精简 FFmpeg 解码/解复用白名单、ASS 字幕 + `uchardet`/`iconv`、HLS + MPEG-DASH、`screenshot-raw`
+- 功能：stream callback、精简 FFmpeg 解码/解复用白名单、ASS 字幕 + `uchardet`/`iconv`、HLS + MPEG-DASH、`screenshot-raw` 和 `screenshot-to-file` PNG 截图
+- FFmpeg 仅开放 PNG 编码器，沿用静态 zlib，不开放其他编码器或封装器。`screenshot-to-file` 在 MPV 工作线程完成颜色转换与 PNG 编码，释放播放核心锁；应用可直接保存 PNG，无需重复转换和编码
 - Windows 的 `libass` 使用 DirectWrite，不启用 `fontconfig`；Linux 基于固定版本 `wayland 1.26.0`（仅 scanner 与头文件）和 `wayland-protocols 1.50` 编译，链接系统 `libwayland-*`
 - `vulkan-headers` 仅作 libplacebo 的编译期依赖，Vulkan 运行时后端关闭
 - 优化等级：`zlib-ng`/`dav1d` 用 `-O3`，`ffmpeg`/`libass`/`libplacebo`/`mpv` 用 `-O2`，`freetype`/`harfbuzz` 用 `-Os`，其余用 `-Oz`；统一 Full LTO。完整编译/链接参数见 `build-config.json`

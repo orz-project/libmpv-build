@@ -18,6 +18,47 @@ from libmpv_build.verify import (
 )
 
 
+def _mock_png_smoke_library(library, *, mode: str = "success") -> list[Path]:
+    library.mpv_client_api_version.return_value = 1
+    library.mpv_create.return_value = 1
+    library.mpv_set_option_string.return_value = 0
+    library.mpv_initialize.return_value = 0
+    paths: list[Path] = []
+
+    def get_property(_ctx, name, native_format, output):
+        if name != b"video-params/w" or native_format != 4:
+            raise AssertionError("Unexpected screenshot fixture readiness property")
+        output._obj.value = 2
+        return 0
+
+    def command(ctx, args):
+        if ctx != 1 or args[3] is not None:
+            raise AssertionError("Unexpected screenshot command arguments")
+        path = Path(args[1].decode())
+        paths.append(path)
+        if args[0] == b"loadfile":
+            if args[2] != b"replace" or not path.is_file():
+                raise AssertionError("Smoke must load its real temporary PNG fixture")
+        elif args[0] == b"screenshot-to-file":
+            if args[2] != b"video":
+                raise AssertionError("Smoke must capture a video PNG frame")
+            if mode == "missing-encoder":
+                return -12
+            data = paths[0].read_bytes()
+            if mode == "invalid-signature":
+                data = b"not png!" + data[8:]
+            elif mode == "invalid-checksum":
+                data = data[:-1] + bytes([data[-1] ^ 1])
+            path.write_bytes(data)
+        else:
+            raise AssertionError("Unexpected smoke command")
+        return 0
+
+    library.mpv_get_property.side_effect = get_property
+    library.mpv_command.side_effect = command
+    return paths
+
+
 def _build_synthetic_elf64(
     path: Path,
     *,
@@ -885,10 +926,7 @@ class VerifyBinaryTests(unittest.TestCase):
             self.assertEqual(kwargs["env"]["LC_ALL"], "C")
             with patch("ctypes.CDLL") as load_library:
                 library = load_library.return_value
-                library.mpv_client_api_version.return_value = 1
-                library.mpv_create.return_value = 1
-                library.mpv_set_option_string.return_value = 0
-                library.mpv_initialize.return_value = 0
+                paths = _mock_png_smoke_library(library)
                 smoke = compile(script, "<smoke>", "exec", optimize=2)
                 exec(smoke, {})  # noqa: S102 - Execute the generated smoke script.
                 load_library.assert_called_once_with(str(Path("libmpv.so.2").resolve()))
@@ -898,12 +936,34 @@ class VerifyBinaryTests(unittest.TestCase):
                 )
                 library.mpv_initialize.assert_called_once_with(1)
                 library.mpv_terminate_destroy.assert_called_once_with(1)
+                self.assertEqual(len(paths), 2)
+                self.assertTrue(all(not path.exists() for path in paths))
                 library.mpv_client_api_version.return_value = 0
                 with self.assertRaises(RuntimeError):
                     exec(smoke, {})  # noqa: S102 - Execute the generated smoke script.
             runner.side_effect = subprocess.TimeoutExpired([], kwargs["timeout"])
             with self.assertRaises(VerificationError):
                 run_linux_smoke(Path("libmpv.so.2"))
+
+    def test_smoke_rejects_unavailable_or_corrupt_native_png_screenshots(self) -> None:
+        with patch("libmpv_build.verify.subprocess.run") as runner:
+            runner.return_value = subprocess.CompletedProcess([], 0, "", "")
+            run_linux_smoke(Path("libmpv.so.2"))
+            script = runner.call_args.args[0][2]
+        smoke = compile(script, "<smoke>", "exec", optimize=2)
+        for mode, message in (
+            ("missing-encoder", "PNG screenshot failed"),
+            ("invalid-signature", "PNG signature is invalid"),
+            ("invalid-checksum", "PNG checksum is invalid"),
+        ):
+            with self.subTest(mode=mode), patch("ctypes.CDLL") as load_library:
+                library = load_library.return_value
+                paths = _mock_png_smoke_library(library, mode=mode)
+                with self.assertRaisesRegex(RuntimeError, message):
+                    exec(smoke, {})  # noqa: S102 - Exercise the isolated smoke program.
+                library.mpv_terminate_destroy.assert_called_once_with(1)
+                self.assertEqual(len(paths), 2)
+                self.assertTrue(all(not path.exists() for path in paths))
 
     def test_delivery_zip_rejects_symlink_entries(self) -> None:
         with tempfile.TemporaryDirectory() as td:

@@ -354,7 +354,9 @@ class ConfigAndRecipesTests(unittest.TestCase):
         expected_opt = OPTIMIZATION_TIERS["ffmpeg"]
         for target, expect_hidden in (
             ("linux-x64", True),
+            ("windows-x64", True),
             ("android-arm64-v8a", False),
+            ("android-x86_64", False),
         ):
             with self.subTest(target=target):
                 profile = profiles[target]
@@ -389,6 +391,14 @@ class ConfigAndRecipesTests(unittest.TestCase):
                 )
                 flags, env = _ffmpeg_flags(tc)
                 self.assertIn("--disable-debug", flags)
+                self.assertEqual(
+                    [flag for flag in flags if flag.startswith("--enable-encoder=")],
+                    ["--enable-encoder=png"],
+                )
+                self.assertLess(
+                    flags.index("--disable-encoders"),
+                    flags.index("--enable-encoder=png"),
+                )
                 self.assertIn(f"--optflags=-{expected_opt}", flags)
                 self.assertIn("--enable-lto=full", flags)
                 self.assertIn("--enable-libxml2", flags)
@@ -498,7 +508,11 @@ class ConfigAndRecipesTests(unittest.TestCase):
                     ("buffer", "buffersink", "null"),
                 ),
             ):
-                header = "#define CONFIG_H264_DECODER 1\n#define CONFIG_NULL_FILTER 1\n"
+                header = (
+                    "#define CONFIG_H264_DECODER 1\n"
+                    "#define CONFIG_PNG_ENCODER 1\n"
+                    "#define CONFIG_NULL_FILTER 1\n"
+                )
                 path = build_dir / "config_components.h"
                 for image_macro in ("", "#define CONFIG_IMAGE_PNG_PIPE_DEMUXER 0\n"):
                     with self.subTest(image_macro=image_macro):
@@ -512,6 +526,33 @@ class ConfigAndRecipesTests(unittest.TestCase):
                     encoding="utf-8",
                 )
                 _validate_ffmpeg_components(build_dir, "linux")
+
+    def test_ffmpeg_rejects_missing_or_disabled_png_encoder(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            build_dir = Path(td)
+            with (
+                mock.patch("libmpv_build.recipes._ffmpeg_decoders", return_value=()),
+                mock.patch("libmpv_build.recipes.FFMPEG_DEMUXERS", ()),
+                mock.patch("libmpv_build.recipes.FFMPEG_PARSERS", ()),
+                mock.patch("libmpv_build.recipes.FFMPEG_BSFS", ()),
+                mock.patch("libmpv_build.recipes.FFMPEG_PROTOCOLS", ()),
+                mock.patch("libmpv_build.recipes.FFMPEG_FILTERS", ()),
+            ):
+                path = build_dir / "config_components.h"
+                for macro in ("", "#define CONFIG_PNG_ENCODER 0\n"):
+                    with self.subTest(macro=macro):
+                        path.write_text(macro, encoding="utf-8")
+                        with self.assertRaisesRegex(RuntimeError, "png_encoder"):
+                            _validate_ffmpeg_components(build_dir, "linux")
+                path.write_text("#define CONFIG_PNG_ENCODER 1\n", encoding="utf-8")
+                _validate_ffmpeg_components(build_dir, "linux")
+
+    def test_ffmpeg_png_encoder_is_part_of_each_target_recipe_identity(self) -> None:
+        lock = load_lock()
+        for target, profile in load_profiles().items():
+            with self.subTest(target=target):
+                signature = RECIPES["ffmpeg"].signature_for(profile, lock)
+                self.assertEqual(signature["encoders"], ["png"])
 
 
 if __name__ == "__main__":

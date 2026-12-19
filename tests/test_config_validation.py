@@ -259,6 +259,11 @@ class ConfigValidationTests(unittest.TestCase):
             mutate(
                 lambda d: d["toolchain"].__setitem__("mesonOptions", ["debug=false\n"])
             ),
+            mutate(lambda d: d["ffmpeg"].pop("encoders")),
+            mutate(lambda d: d["ffmpeg"].__setitem__("encoders", None)),
+            mutate(lambda d: d["ffmpeg"].__setitem__("encoders", "png")),
+            mutate(lambda d: d["ffmpeg"].__setitem__("encoders", [])),
+            mutate(lambda d: d["ffmpeg"].__setitem__("encoders", [""])),
             mutate(lambda d: d["optimizationTiers"].__setitem__("dav1d", "O9")),
             mutate(lambda d: d["optimizationTiers"].pop("libass")),
             mutate(lambda d: d["recipes"].pop("mpv")),
@@ -285,6 +290,10 @@ class ConfigValidationTests(unittest.TestCase):
                 path.write_text(json.dumps(candidate), encoding="utf-8")
                 with self.assertRaises(ValueError):
                     load_build_config(path)
+
+    def test_png_is_the_only_default_ffmpeg_encoder(self) -> None:
+        config = load_build_config()
+        self.assertEqual(config.ffmpeg.encoders, ("png",))
 
     def test_export_configuration_cannot_drop_runtime_apis(self) -> None:
         original = load_build_config().raw

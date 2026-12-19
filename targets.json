@@ -18,7 +18,10 @@
             "iconv=enabled",
             "uchardet=enabled"
         ],
-        "ffmpeg": ["--enable-jni", "--enable-mediacodec"]
+        "ffmpeg": [
+            "--enable-jni",
+            "--enable-mediacodec"
+        ]
     },
     "android-x86_64": {
         "system": "android",
@@ -39,7 +42,10 @@
             "iconv=enabled",
             "uchardet=enabled"
         ],
-        "ffmpeg": ["--enable-jni", "--enable-mediacodec"]
+        "ffmpeg": [
+            "--enable-jni",
+            "--enable-mediacodec"
+        ]
     },
     "windows-x64": {
         "system": "windows",
