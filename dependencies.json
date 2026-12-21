@@ -1,5 +1,5 @@
 {
-    "commit": "ec87451370bfe19ad36976bc27658cce1648828d",
+    "commit": "af4a2cd74959d5f734f3d772dae7362c661cf740",
     "revision": 1,
     "toolchains": {
         "android": {
@@ -193,9 +193,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-e8d515ae1b70",
-            "commit": "e8d515ae1b7021fa2c888daec730b7a90bd6f276",
-            "date": "2026-12-14T13:47:56+09:00"
+            "version": "git-cd8fce77b7d7",
+            "commit": "cd8fce77b7d7886cee431d8a8b168779df518596",
+            "date": "2026-12-20T22:29:22+09:00"
         },
         "libplacebo": {
             "repository": "https://github.com/haasn/libplacebo.git",
@@ -206,9 +206,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-4cae5a1bdc32",
-            "commit": "4cae5a1bdc32084b4757eca9906433d56f3aa3d4",
-            "date": "2026-12-17T20:28:28+01:00"
+            "version": "git-aaafef9d3f42",
+            "commit": "aaafef9d3f42daadb89511a04a83f6355443abae",
+            "date": "2026-12-21T10:43:30Z"
         },
         "ffmpeg": {
             "repository": "https://github.com/FFmpeg/FFmpeg.git",
@@ -219,9 +219,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-6dcf0b21bdd8",
-            "commit": "6dcf0b21bdd81000d4a623e65b4b5c77d578f1b0",
-            "date": "2026-12-19T16:24:36Z"
+            "version": "git-6ab07dc84db6",
+            "commit": "6ab07dc84db6496e32413f73b1d7c70dd680db53",
+            "date": "2026-12-21T16:14:59Z"
         },
         "mpv": {
             "repository": "https://github.com/mpv-player/mpv.git",
@@ -232,9 +232,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-ec87451370bf",
-            "commit": "ec87451370bfe19ad36976bc27658cce1648828d",
-            "date": "2026-12-19T14:28:23+01:00"
+            "version": "git-af4a2cd74959",
+            "commit": "af4a2cd74959d5f734f3d772dae7362c661cf740",
+            "date": "2026-12-21T08:25:40+01:00"
         },
         "shaderc": {
             "repository": "https://github.com/google/shaderc.git",
