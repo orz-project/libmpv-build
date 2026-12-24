@@ -1,6 +1,6 @@
 {
     "commit": "af4a2cd74959d5f734f3d772dae7362c661cf740",
-    "revision": 1,
+    "revision": 2,
     "toolchains": {
         "android": {
             "version": "r30",
@@ -39,9 +39,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-cb287e947ecb",
-            "commit": "cb287e947ecb40e1fb6626212143fdb35743c5a7",
-            "date": "2026-12-16T22:57:39Z"
+            "version": "git-5d6387559f48",
+            "commit": "5d6387559f488f5f5216b8d057a917979c768e2b",
+            "date": "2026-12-22T23:23:05-08:00"
         },
         "freetype": {
             "repository": "https://gitlab.freedesktop.org/freetype/freetype.git",
@@ -219,9 +219,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-6ab07dc84db6",
-            "commit": "6ab07dc84db6496e32413f73b1d7c70dd680db53",
-            "date": "2026-12-21T16:14:59Z"
+            "version": "git-2e805fa82071",
+            "commit": "2e805fa820716a8576a967d7dd919cbc56bd5345",
+            "date": "2026-12-24T05:07:17Z"
         },
         "mpv": {
             "repository": "https://github.com/mpv-player/mpv.git",
@@ -242,9 +242,9 @@
             "targets": [
                 "windows-x64"
             ],
-            "version": "git-159cccb8c9cd",
-            "commit": "159cccb8c9cd6df56050da7c9c8b205c51c878ed",
-            "date": "2026-12-16T11:16:47-05:00"
+            "version": "git-3a6c74a0bd91",
+            "commit": "3a6c74a0bd91523d55f9b7a134a5e87a353743c1",
+            "date": "2026-12-22T14:06:20-05:00"
         },
         "spirv-cross": {
             "repository": "https://github.com/KhronosGroup/SPIRV-Cross.git",
@@ -356,7 +356,7 @@
         },
         "glslang": {
             "repository": "https://github.com/KhronosGroup/glslang.git",
-            "version": "git-66850bf2d404",
+            "version": "git-09a3ada06990",
             "targets": [
                 "windows-x64"
             ],
@@ -365,12 +365,12 @@
                 "parent": "shaderc",
                 "variable": "glslang_revision"
             },
-            "commit": "66850bf2d4049f53589bfd873e0a6bd9558614d2",
-            "date": "2026-12-15T17:28:20-05:00"
+            "commit": "09a3ada069909a4d14d9a52567fff79a36237400",
+            "date": "2026-12-21T21:39:27-05:00"
         },
         "spirv-headers": {
             "repository": "https://github.com/KhronosGroup/SPIRV-Headers.git",
-            "version": "git-7944ae812232",
+            "version": "git-ce4f29cd5a7b",
             "targets": [
                 "windows-x64"
             ],
@@ -379,12 +379,12 @@
                 "parent": "shaderc",
                 "variable": "spirv_headers_revision"
             },
-            "commit": "7944ae8122329d77f6618b5984bd95335828eb1a",
-            "date": "2026-12-09T12:02:34-05:00"
+            "commit": "ce4f29cd5a7b810166292fcf2bb0f7fb9918c60e",
+            "date": "2026-12-16T09:07:18-08:00"
         },
         "spirv-tools": {
             "repository": "https://github.com/KhronosGroup/SPIRV-Tools.git",
-            "version": "git-45f2b8cea92c",
+            "version": "git-893d515ff6a1",
             "targets": [
                 "windows-x64"
             ],
@@ -393,8 +393,8 @@
                 "parent": "shaderc",
                 "variable": "spirv_tools_revision"
             },
-            "commit": "45f2b8cea92c76604e009a74691aba16ba9035f2",
-            "date": "2026-12-15T14:40:47-05:00"
+            "commit": "893d515ff6a15780e0e08702984e839fe3833ddc",
+            "date": "2026-12-21T16:24:17Z"
         }
     }
 }
