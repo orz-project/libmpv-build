@@ -1,6 +1,6 @@
 {
-    "commit": "af4a2cd74959d5f734f3d772dae7362c661cf740",
-    "revision": 2,
+    "commit": "b7b815eabe3beb235afb02a209cd080a5053eca3",
+    "revision": 1,
     "toolchains": {
         "android": {
             "version": "r30",
@@ -193,9 +193,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-cd8fce77b7d7",
-            "commit": "cd8fce77b7d7886cee431d8a8b168779df518596",
-            "date": "2026-12-20T22:29:22+09:00"
+            "version": "git-92538c39aa9c",
+            "commit": "92538c39aa9cd9b5dd9a81d67e0bb7f96505cf99",
+            "date": "2026-12-25T00:00:00Z"
         },
         "libplacebo": {
             "repository": "https://github.com/haasn/libplacebo.git",
@@ -219,9 +219,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-2e805fa82071",
-            "commit": "2e805fa820716a8576a967d7dd919cbc56bd5345",
-            "date": "2026-12-24T05:07:17Z"
+            "version": "git-65a7c554fe20",
+            "commit": "65a7c554fe200af5911f90c19c1ee06717434cf1",
+            "date": "2026-12-26T12:06:48Z"
         },
         "mpv": {
             "repository": "https://github.com/mpv-player/mpv.git",
@@ -232,9 +232,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-af4a2cd74959",
-            "commit": "af4a2cd74959d5f734f3d772dae7362c661cf740",
-            "date": "2026-12-21T08:25:40+01:00"
+            "version": "git-b7b815eabe3b",
+            "commit": "b7b815eabe3beb235afb02a209cd080a5053eca3",
+            "date": "2026-12-25T15:17:15-05:00"
         },
         "shaderc": {
             "repository": "https://github.com/google/shaderc.git",
