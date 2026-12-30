@@ -1,6 +1,6 @@
 {
-    "commit": "ec8b33a694830f50e9eb77e98de522963db94eb4",
-    "revision": 2,
+    "commit": "58b912f0c0eeb94e29d81883a1859aa8f42feeaf",
+    "revision": 1,
     "toolchains": {
         "android": {
             "version": "r30",
@@ -206,9 +206,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-aaafef9d3f42",
-            "commit": "aaafef9d3f42daadb89511a04a83f6355443abae",
-            "date": "2026-12-21T10:43:30Z"
+            "version": "git-8c3c0579afd1",
+            "commit": "8c3c0579afd1fdc42dddc7fc403de715e0b8da68",
+            "date": "2026-12-29T16:37:30+01:00"
         },
         "ffmpeg": {
             "repository": "https://github.com/FFmpeg/FFmpeg.git",
@@ -219,9 +219,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-097b5a753682",
-            "commit": "097b5a753682103271531b2028fe28209e709122",
-            "date": "2026-12-29T04:30:56Z"
+            "version": "git-8249ce40aa4a",
+            "commit": "8249ce40aa4a43c993ae5176b6b5acf0e17387c1",
+            "date": "2026-12-30T03:55:25Z"
         },
         "mpv": {
             "repository": "https://github.com/mpv-player/mpv.git",
@@ -232,9 +232,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-ec8b33a69483",
-            "commit": "ec8b33a694830f50e9eb77e98de522963db94eb4",
-            "date": "2026-12-28T00:24:30+01:00"
+            "version": "git-58b912f0c0ee",
+            "commit": "58b912f0c0eeb94e29d81883a1859aa8f42feeaf",
+            "date": "2026-12-29T16:48:42+01:00"
         },
         "shaderc": {
             "repository": "https://github.com/google/shaderc.git",
