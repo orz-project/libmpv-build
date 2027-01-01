@@ -1,5 +1,5 @@
 {
-    "commit": "58b912f0c0eeb94e29d81883a1859aa8f42feeaf",
+    "commit": "26a1e8f889e32208673b7bb6df8fe19ebe656e3b",
     "revision": 1,
     "toolchains": {
         "android": {
@@ -219,9 +219,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-8249ce40aa4a",
-            "commit": "8249ce40aa4a43c993ae5176b6b5acf0e17387c1",
-            "date": "2026-12-30T03:55:25Z"
+            "version": "git-c6fb622a103b",
+            "commit": "c6fb622a103b2fa29f2b8535a23d11b9c5da9ca0",
+            "date": "2026-12-31T13:25:20-05:00"
         },
         "mpv": {
             "repository": "https://github.com/mpv-player/mpv.git",
@@ -232,9 +232,9 @@
                 "windows-x64",
                 "linux-x64"
             ],
-            "version": "git-58b912f0c0ee",
-            "commit": "58b912f0c0eeb94e29d81883a1859aa8f42feeaf",
-            "date": "2026-12-29T16:48:42+01:00"
+            "version": "git-26a1e8f889e3",
+            "commit": "26a1e8f889e32208673b7bb6df8fe19ebe656e3b",
+            "date": "2027-01-01T06:13:17Z"
         },
         "shaderc": {
             "repository": "https://github.com/google/shaderc.git",
